@@ -1,8 +1,9 @@
 // DEADPOINT — game flow, input, HUD, camera, and choreography (what the climber does, when).
 import * as THREE from 'three';
-import { Session, TUNE, HOLD_TYPES, GRADES, gradeLabel, gradeParams, makeBoard, clamp, BOARD_H, BOARD_W, KICK_TOP, MAT_TOP, LADDER, migrateGrade, dailySeed, dailyKey, dailyGrade } from './logic.js';
+import { Session, TUNE, HOLD_TYPES, GRADES, gradeLabel, gradeParams, makeBoard, clamp, LADDER, migrateGrade, dailySeed, dailyKey, dailyGrade } from './logic.js';
 import { Sound } from './audio.js';
-import { createWorld, gripPos as holdGrip, footPos, ROLE_HEX } from './world.js';
+import { createWorld, ROLE_HEX } from './world.js';
+import { boardVenue } from './venue.js';
 import { Climber } from './climber.js';
 import { t, holdName, problemName, fmtLocale } from './i18n.js';
 
@@ -39,11 +40,8 @@ export function startGame() {
   const sfx = new Sound();
   sfx.muted = !!store.get('muted', false);
   const BOARD_HOLDS = makeBoard();
-  const HOLD_BY_ID = {};
-  for (const h of BOARD_HOLDS) HOLD_BY_ID[h.id] = h;
-  const gripPos = (id, out) => holdGrip(HOLD_BY_ID[id], out);
 
-  // ===================== World + climber =====================
+  // ===================== World + venue + climber =====================
   let world;
   const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
   let tierIdx = TIERS.indexOf((TQ && TQ.tier) || (coarse ? 'mid' : 'high'));
@@ -57,8 +55,15 @@ export function startGame() {
     $('fatal').hidden = false; $('title').hidden = true;
     return;
   }
-  const { camera, wall } = world;
-  const climber = new Climber(wall, { kickTop: KICK_TOP, matTop: MAT_TOP });
+  const { camera } = world;
+  // The game is played in a venue (src/venue.js): a scene, a `wall` frame the climber lives in, the
+  // holds, their marks and the local FX. BOARD is the gym; the crag comes in through setVenue().
+  // `world` keeps the renderer, the camera and the composer; everything else goes through V.
+  const BOARD = boardVenue(world, BOARD_HOLDS);
+  let V = BOARD;
+  const gripPos = (id, out) => V.gripPos(id, out);
+  const footPos = (f, out) => V.footPos(f, out);
+  const climber = new Climber(V.wall, { kickTop: V.origin, matTop: V.dims.floor });
 
   // ===================== State =====================
   let angleFrom = 30, angleTo = 30, tiltT0 = 0, tiltDur = 0;
@@ -91,13 +96,13 @@ export function startGame() {
 
   // climber callbacks → sound + juice
   climber.onStep = () => { if (mode === 'climb') sfx.footstep(); };
-  climber.onChalk = (pos) => world.puff(pos, 4, 0.35);
+  climber.onChalk = (pos) => V.puff(pos, 4, 0.35);
   climber.onLand = (kind, v, pos) => {
     sfx.land(kind === 'drop' ? 0.55 : 1);
-    world.padHit(simT);
+    V.onLand(simT);
     shake(kind === 'drop' ? 0.025 : 0.065);
     vibrate(kind === 'drop' ? 15 : 35);
-    world.puff(pos, 8, 0.8);
+    V.puff(pos, 8, 0.8);
     if (kind === 'fall') fallEndAt = Math.min(fallEndAt, simT + 0.85);
   };
 
@@ -167,6 +172,9 @@ export function startGame() {
   const setSplay = (side, v) => { if (side === 'L') CT.splayL = v; else CT.splayR = v; };
   const setFlash = (side, v) => { if (side === 'L') CT.flashL = v; else CT.flashR = v; };
 
+  // director hook, every unpaused frame with an attempt, before climber.update(): after the board's
+  // choreography when she is on the holds (it can override any target, and the face), alone otherwise
+  function choreoHook(A) { const D = V.director; if (D && D.choreo) D.choreo(A, CT, climber, simT); }
   function driveClimber() {
     const A = attempt;
     if (!A) return;
@@ -188,9 +196,10 @@ export function startGame() {
     if (mode === 'topped') {
       const fin = pr.moves[pr.moves.length - 1].to;
       gripPos(fin, CT.HL); CT.HL.x -= 0.06; gripPos(fin, CT.HR); CT.HR.x += 0.06;
-      CT.look = wall.worldToLocal(camLocal.copy(camera.position));
+      CT.look = V.wall.worldToLocal(camLocal.copy(camera.position));
       CT.lookBack = true;
       climber.setExpr('happy');
+      choreoHook(A);
       return;
     }
     switch (A.state) {
@@ -271,12 +280,13 @@ export function startGame() {
           tA.addScaledVector(climber.right, Math.sin(simT * 30) * 0.015 * reach);
           Hc.lerp(tA, smoothstep(reach * 1.6));
           setHand(ca.hand, true);
-          if (!ca.puffed && k > 0.45) { ca.puffed = true; world.puff(tA.clone(), 7, 0.6); }
+          if (!ca.puffed && k > 0.45) { ca.puffed = true; V.puff(tA.clone(), 7, 0.6); }
         }
         break;
       }
     }
     climber.setExpr(expr);
+    choreoHook(A);
   }
 
   // ===================== Flow =====================
@@ -292,17 +302,20 @@ export function startGame() {
   }
   const fading = () => !!fade && simT - fade.t0 < 0.4;
 
-  function safeStandZ(angleDeg) { return clamp((1.95 - KICK_TOP) * Math.tan(deg(angleDeg)) + 0.4, 0.5, 4.2); }
-  function standWorld() { return wall.localToWorld(tA.copy(climber.stand.mid)); }
+  // far enough from the foot of the wall that her head (STAND_H above the floor) clears the overhang
+  const STAND_H = 1.63;
+  function safeStandZ(angleDeg) { return clamp((V.dims.floor + STAND_H - V.origin) * Math.tan(deg(angleDeg)) + 0.4, 0.5, 4.2); }
+  function standWorld() { return V.wall.localToWorld(tA.copy(climber.stand.mid)); }
   function placeStandingAt(x, z) {
-    const mid = wall.worldToLocal(tB.set(x, MAT_TOP, z));
+    const mid = V.wall.worldToLocal(tB.set(x, V.dims.floor, z));
     climber.placeStanding(mid);
-    climber.stand.boardLook = new V3(0, BOARD_H * 0.5, 0.2);
+    climber.stand.boardLook = new V3(0, V.dims.top * 0.5, 0.2);
     climber.stand.lookBack = false;
     climber.setExpr('calm');
   }
 
   function startSession(g, daily = false) {
+    setVenue(BOARD); // pyramid sessions and the daily problem are board problems
     sfx.init();
     sfx.setLevel(1);
     clearTimers(); fade = null;
@@ -324,20 +337,20 @@ export function startGame() {
     const wasStanding = climber.mode === 'stand';
     mode = 'intro';
     attempt = null;
-    world.lightProblem(pr, false);
-    angleFrom = world.angle; angleTo = pr.angle;
+    V.showProblem(pr, false);
+    angleFrom = V.angle; angleTo = pr.angle;
     tiltT0 = simT; tiltDur = Math.abs(angleTo - angleFrom) < 0.5 ? 0 : clamp(Math.abs(angleTo - angleFrom) / 28, 0.5, 1.6);
-    world.scheduleSweep(simT + tiltDur + 0.15);
+    V.scheduleSweep(simT + tiltDur + 0.15);
     introEnd = simT + tiltDur + 0.15 + Object.keys(pr.roles).length * 0.065 + 0.45;
     // stand on the mat, clear of the board at both the old and the new angle
     const zSafe = safeStandZ(Math.max(angleFrom, angleTo));
-    const sx = clamp((HOLD_BY_ID[pr.start.L].x + HOLD_BY_ID[pr.start.R].x) / 2 + 0.35, -1.6, 1.6);
+    const sx = clamp((V.hold(pr.start.L).x + V.hold(pr.start.R).x) / 2 + 0.35, -1.6, 1.6);
     climber.faceWall();
     if (!wasStanding || instant) placeStandingAt(sx, zSafe + 0.15);
     else {
       const w = standWorld();
       if (w.z < zSafe || w.z > 4.4 || Math.abs(w.x) > 2.3) fadeCut(() => placeStandingAt(sx, zSafe + 0.15));
-      else climber.stand.boardLook = new V3(0, BOARD_H * 0.5, 0.2);
+      else climber.stand.boardLook = new V3(0, V.dims.top * 0.5, 0.2);
     }
     showCard(pr);
     updateHud(true);
@@ -345,7 +358,7 @@ export function startGame() {
   function finishIntro() {
     if (mode !== 'intro') return;
     tiltTo(angleTo);
-    world.revealAll(simT);
+    V.revealAll(simT);
     hideCard();
     beginAttempt();
   }
@@ -386,11 +399,14 @@ export function startGame() {
 
   function gameOver() {
     mode = 'over';
+    $('hud').hidden = true; $('hint').hidden = true; $('controls').hidden = true; hideCard();
+    clearBubbles(); tipEl.hidden = true;
+    // a director may run its own result flow (true): no board jingle, no board result screen
+    const D = V.director;
+    if (D && D.over && D.over(session, dfx)) { sfx.setPump(0); return; }
     sfx.setLevel(3);
     sfx.setPump(0);
     sfx.over();
-    $('hud').hidden = true; $('hint').hidden = true; $('controls').hidden = true; hideCard();
-    clearBubbles(); tipEl.hidden = true;
     const daily = !!session.daily;
     $('overSegWrap').hidden = daily; $('btnMenu').hidden = !daily;
     $('btnAgain').textContent = daily ? t('dailyAgain') : t('btnAgain');
@@ -464,12 +480,14 @@ export function startGame() {
     showDemo();
   }
   function showDemo() {
+    // the demo is a board problem: any other venue has an empty title (its director frames a vista)
+    if (V !== BOARD) { attempt = null; climber.hide(); return; }
     attempt = demo.startAttempt();
     const P = demo.problem, k = Math.min(2, P.moves.length - 2);
     for (let i = 0; i < k; i++) { const m = P.moves[i]; if (m.hand === 'L') attempt.L = m.to; else attempt.R = m.to; }
     attempt.moveIdx = k; attempt.stanceIdx = k;
-    world.lightProblem(P, true);
-    world.setAngle(P.angle);
+    V.showProblem(P, true);
+    V.setAngle(P.angle);
     feetOff = false; feetBackAt = 0;
     driveClimber();
     climber.placeClimbing(CT);
@@ -478,11 +496,11 @@ export function startGame() {
   // board tilt that keeps a standing climber upright in world space
   const _before = new THREE.Matrix4(), _rebase = new THREE.Matrix4();
   function tiltTo(a) {
-    if (Math.abs(a - world.angle) < 1e-4) return;
-    _before.copy(wall.matrixWorld);
-    world.setAngle(a);
+    if (Math.abs(a - V.angle) < 1e-4) return;
+    _before.copy(V.wall.matrixWorld);
+    V.setAngle(a);
     if (climber.mode === 'stand') {
-      _rebase.copy(wall.matrixWorld).invert().multiply(_before);
+      _rebase.copy(V.wall.matrixWorld).invert().multiply(_before);
       climber.applyMatrix(_rebase);
     }
   }
@@ -493,19 +511,21 @@ export function startGame() {
   function processEvents() {
     if (!attempt || mode === 'title') { if (attempt) attempt.events.length = 0; return; }
     const evs = attempt.events.splice(0);
-    const g = climber.g;
+    const g = climber.g, D = V.director;
     for (const e of evs) {
+      // the director sees every event first; true = it took the event over, the board does nothing
+      if (D && D.onEvent && D.onEvent(e, dfx)) continue;
       switch (e.type) {
         case 'launch': break; // the whoosh starts at the drive (see moveCues), not on the tap
         case 'catch': {
           noteTiming(e.off, e.q);
-          const h = HOLD_BY_ID[e.mv.to];
+          const h = V.hold(e.mv.to);
           sfx.catchHold(e.q, e.combo, h.type);
           const pos = gripPos(e.mv.to, new V3());
           popup(pos, Q_TEXT[e.q], e.q === 'perfect' ? (e.combo >= 2 ? `×${e.combo}` : '') : timingNote(e.off), Q_COLOR[e.q], e.q === 'perfect' ? 1.15 : 0.95);
           // white/amber only: an LED-coloured ring on the hold reads as an LED (see CLAUDE.md)
           bursts.push({ pos, t0: simT, color: e.q === 'ok' ? Q_COLOR.ok : '#ffffff', big: e.q === 'perfect' });
-          world.puff(pos, e.q === 'perfect' ? 9 : 6, e.q === 'ok' ? 1.3 : 1);
+          V.puff(pos, e.q === 'perfect' ? 9 : 6, e.q === 'ok' ? 1.3 : 1);
           climber.flash(e.mv.hand, e.q === 'perfect' ? 1 : 0.5);
           // perfect: the hand snaps shut and time sticks for a few frames (hitstop)
           if (e.q === 'perfect') { snapUntil = simT + 0.2; hitstop = 0.06; }
@@ -532,6 +552,9 @@ export function startGame() {
           break;
         }
         case 'fall':
+          // a director may stage the fall itself (true): the game only keeps the books. The go then
+          // ends 0.85 s after she lands (climber.onLand) or when the director calls fx.endAttempt()
+          if (D && D.onFall && D.onFall(e, dfx)) { sfx.stopRest(); mode = 'fallen'; fallEndAt = Infinity; break; }
           climber.fall('fall', e.reason === 'early' ? tA.copy(BUP).multiplyScalar(0.3) : null);
           climber.setExpr('ouch');
           if (e.reason === 'pump') { popup(climber.S.clone(), t('pumped'), t('outOfEnergy'), Q_COLOR.miss, 1.1); sfx.miss('pump'); }
@@ -552,7 +575,7 @@ export function startGame() {
           const f = attempt.P.stances[attempt.stanceIdx].FL;
           const fp = footPos(f, new V3());
           popup(fp, e.q === 'perfect' ? t('feetBang') : t('feet'), e.q === 'perfect' ? '' : timingNote(e.off), Q_COLOR[e.q], 0.8);
-          world.puff(fp, e.q === 'perfect' ? 8 : 5, 0.8);
+          V.puff(fp, e.q === 'perfect' ? 8 : 5, 0.8);
           climber.flash('F', e.q === 'perfect' ? 1 : 0.5);
           climber.kick(tA.copy(g).multiplyScalar(0.25), 0.2);
           if (e.combo >= TUNE.flowCombo) sfx.setLevel(2);
@@ -581,12 +604,15 @@ export function startGame() {
         }
         case 'top': {
           noteTiming(e.off, e.q);
+          // a director may stage the top itself (true): the game only keeps the books and the
+          // director ends the go with fx.endAttempt() (a tap after 0.8 s does too, as on the board)
+          if (D && D.onTop && D.onTop(e, dfx)) { sfx.stopRest(); mode = 'topped'; topT0 = simT; feetOff = false; break; }
           sfx.top(e.flash);
           sfx.stopRest();
           const fin = attempt.P.moves[attempt.P.moves.length - 1].to;
           const pos = gripPos(fin, new V3());
           bursts.push({ pos, t0: simT, color: ROLE_HEX.finish, big: true });
-          world.puff(pos, 14, 1.4);
+          V.puff(pos, 14, 1.4);
           flash(0.22);
           vibrate([20, 40, 30]);
           mode = 'topped';
@@ -611,9 +637,9 @@ export function startGame() {
             const st = attempt.state;
             if (st === 'hang') {
               // the hand on the worse hold goes to the bag (the other one holds on)
-              const r = (id) => HOLD_TYPES[HOLD_BY_ID[id].type].win;
+              const r = (id) => HOLD_TYPES[V.hold(id).type].win;
               chalkAnim = { t0: simT, hand: r(attempt.L) < r(attempt.R) ? 'L' : 'R', puffed: false };
-            } else for (const h of ['hL', 'hR']) world.puff(climber.J[h].clone(), 4, 0.5);
+            } else for (const h of ['hL', 'hR']) V.puff(climber.J[h].clone(), 4, 0.5);
             popup(climber.S.clone().addScaledVector(BUP, 0.25), t('chalkUp'), t('chalkSub', attempt.chalk), '#ffffff', 0.85);
           }
           if (e.kind === 'allez') {
@@ -677,10 +703,32 @@ export function startGame() {
     costLayer.appendChild(el);
     setTimeout(() => el.remove(), 950);
   }
+  // The `fx` argument of the director hooks (one object for the life of the page; a director may
+  // keep it): the game's juice, its clock, and the few flow controls a director cannot do without.
+  // Positions are wall-local V3 (they are copied), times are on the simT clock.
+  const dfx = {
+    popup, toast, flash, shake, vibrate, costFloat, warmPulse, tip, noteTiming, sfx, after, fadeCut, evTime,
+    puff: (pos, n, power) => V.puff(pos, n, power),
+    burst: (pos, color, big) => { bursts.push({ pos: pos.clone(), t0: simT, color, big: !!big }); },
+    punch: (d) => { fovPunch = Math.max(fovPunch, d); },  // FOV kick in degrees (a perfect catch is 2.2)
+    hitstop: (sec) => { hitstop = Math.max(hitstop, sec); }, // time sticks for sec (a perfect catch is 0.06)
+    place: () => placeAtStart(),   // pose her on the wall at the attempt's hands and stance (after a fadeCut)
+    endAttempt: () => endAttempt(), // the go is over: retry, next problem or the result (not from inside an event hook: use after(0, …))
+    get mode() { return mode; }, get simT() { return simT; }, get paused() { return paused; },
+    get busy() { return fading() || climber.entering; },
+    get attempt() { return attempt; }, get session() { return session; }, get venue() { return V; },
+  };
 
+  // The timed action in progress, or null: { kind, key, t0, dp, w, hand?, mv?, from?, pos?, label?, sub? }.
+  // It drives the learning slow motion, tic-tic-TAC (scheduleBeats), the launch cues (moveCues,
+  // flight and match only), the camera side and the glint (drawFX).
   function activeTiming() {
     const A = attempt;
     if (!A || mode !== 'climb' || A.done) return null;
+    // the director is asked first: a source of its own (a clip: glint at `pos`, optional `label`/`sub`),
+    // null to silence this state (an auto move), undefined when it is not its business
+    const D = V.director, own = D && D.timing ? D.timing(A) : undefined;
+    if (own !== undefined) return own;
     if (A.state === 'flight' && A.flight) {
       const mv = A.flight.mv;
       return { kind: 'flight', key: A.flight.t0, t0: A.flight.t0, dp: A.flight.dp, w: A.flight.w, mv, hand: mv.hand, from: mv.hand === 'L' ? A.L : A.R };
@@ -694,6 +742,7 @@ export function startGame() {
   }
   // tic, tic, TAC on an even count from the tap (beat 0): the tics land on the bottoms of the two
   // rocks, the TAC exactly on the deadpoint (the apex). The second tic carries a short exhale (the drive).
+  const BODY_KIND = { flight: true, feet: true, match: true };
   function scheduleBeats(src) {
     if (!src) return;
     if (beat.key !== src.key) { beat.key = src.key; beat.next = 0; }
@@ -705,21 +754,22 @@ export function startGame() {
       if (bt < src.t0 + 0.03 || lead < -0.03) { beat.next++; continue; }
       if (lead > 0.12) break;
       sfx.tick(beat.next === 2, Math.max(0, lead));
-      if (beat.next === 1 && sfx.ctx && !(src.mv && src.mv.dyno)) sfx.grunt(sfx.ctx.currentTime + Math.max(0, lead) + 0.004, 1.12, 0.05, 0.16);
+      // the exhale belongs to the body moves (flight, feet, match), not to a director's timing
+      if (beat.next === 1 && sfx.ctx && BODY_KIND[src.kind] && !(src.mv && src.mv.dyno)) sfx.grunt(sfx.ctx.currentTime + Math.max(0, lead) + 0.004, 1.12, 0.05, 0.16);
       beat.next++;
     }
   }
   // one-shot cues of a timed move: at the drive the hand lets go (chalk puff, whoosh that builds
   // through the rise), and 40 ms before the deadpoint the whoosh cuts: silence, then the TAC
   function moveCues(src) {
-    if (!src || src.kind === 'feet') return;
+    if (!src || (src.kind !== 'flight' && src.kind !== 'match')) return; // not for feet cuts or director timings
     if (cue.key !== src.key) { cue.key = src.key; cue.drive = false; cue.hush = false; }
     const T = src.dp - src.t0;
     if (!cue.drive && simT >= src.t0 + T * DRIVE) {
       cue.drive = true;
       const realLeft = (src.dp - simT) / (tutorialLeft > 0 ? 0.4 : 1);
       sfx.launch(!!(src.mv && src.mv.dyno), Math.max(0.1, realLeft - 0.04));
-      if (src.from != null) world.puff(gripPos(src.from, new V3()), 4, 0.5);
+      if (src.from != null) V.puff(gripPos(src.from, new V3()), 4, 0.5);
     }
     if (!cue.hush && simT >= src.dp - 0.04) { cue.hush = true; sfx.stopWhoosh(); }
   }
@@ -727,18 +777,40 @@ export function startGame() {
   // ===================== Camera =====================
   const camFocus = new V3(0, 2, 1), camPos = new V3(0, 1.4, 5), focusTarget = new V3(), camDesired = new V3(), tmp = new V3(), tmp2 = new V3();
   let camInit = false, camSide = 1, camOrbit = 0;
+  // What a director's camera hook reads, and what it may set (one object, reused every frame).
+  //   in:  dt, now (real seconds), simT, portrait, aspect, angle (wall, degrees), attempt, timing
+  //        (activeTiming()), learning (the slow motion is on), climber, camera
+  //   out: fov (base field of view, degrees; default V.view.fov), snap (true = cut, no smoothing
+  //        this frame), kFocus / kPos (smoothing rates in 1/s of the look-at point and the position)
+  const camCtx = {
+    dt: 0, now: 0, simT: 0, portrait: false, aspect: 1, angle: 0, attempt: null, timing: null, learning: false, climber, camera,
+    fov: 60, snap: false, kFocus: 4.5, kPos: 3,
+  };
   function updateCamera(dt, now) {
-    const th = deg(world.angle), s = Math.sin(th);
+    const wall = V.wall, FLOOR = V.dims.floor, TOP = V.dims.top;
+    const th = deg(V.angle), s = Math.sin(th);
     const portrait = W / H < 0.85;
-    if (mode === 'title' || mode === 'over') {
+    let baseFov = portrait ? V.view.fov.portrait : V.view.fov.landscape, kFocus = 4.5, kPos = 3, snap = false, own = false;
+    // the director may frame any mode itself: it writes focusTarget and camDesired (world coords)
+    // and returns true; the smoothing, the shake and the FOV punch below still apply
+    const D = V.director;
+    if (D && D.camera) {
+      const c = camCtx;
+      c.dt = dt; c.now = now; c.simT = simT; c.portrait = portrait; c.aspect = W / H; c.angle = V.angle;
+      c.attempt = attempt; c.timing = activeTiming(); c.learning = tutorialLeft > 0 && timeScale < 0.9;
+      c.fov = baseFov; c.snap = false; c.kFocus = kFocus; c.kPos = kPos;
+      own = !!D.camera(mode, c, focusTarget, camDesired);
+      if (own) { baseFov = c.fov; snap = c.snap; kFocus = c.kFocus; kPos = c.kPos; }
+    }
+    if (own) { /* framed by the director */ } else if (mode === 'title' || mode === 'over') {
       tmp.set(0, 1.7, 0.2); wall.localToWorld(focusTarget.copy(tmp));
       const a = Math.sin(now * 0.12) * 0.35;
       const dist = portrait ? 5.2 : 4.6;
-      camDesired.set(focusTarget.x + Math.sin(a) * dist, Math.max(MAT_TOP + 0.7, focusTarget.y - 0.9 * s - 0.2), focusTarget.z + Math.cos(a) * dist);
+      camDesired.set(focusTarget.x + Math.sin(a) * dist, Math.max(FLOOR + 0.7, focusTarget.y - 0.9 * s - 0.2), focusTarget.z + Math.cos(a) * dist);
     } else if (mode === 'intro') {
-      tmp.set(0, BOARD_H * 0.52, 0.2); wall.localToWorld(focusTarget.copy(tmp));
+      tmp.set(0, TOP * 0.52, 0.2); wall.localToWorld(focusTarget.copy(tmp));
       const dist = portrait ? 6.2 : 4.8;
-      camDesired.set(0.3, Math.max(MAT_TOP + 0.7, focusTarget.y - 0.45 - 1.0 * s), focusTarget.z + dist - 1.0 * s);
+      camDesired.set(0.3, Math.max(FLOOR + 0.7, focusTarget.y - 0.45 - 1.0 * s), focusTarget.z + dist - 1.0 * s);
     } else if (mode === 'topped' && climber.celebrating) {
       // celebration: frame her from the front, chest height, close enough to read the face
       wall.localToWorld(focusTarget.copy(climber.S));
@@ -751,13 +823,13 @@ export function startGame() {
         tmp.copy(climber.S);
         const nm = attempt && attempt.nextMove();
         if (nm && mode === 'climb') { gripPos(nm.to, tmp2); tmp.lerp(tmp2, 0.4); }
-        tmp.y = Math.min(tmp.y - 0.05, BOARD_H - 0.9);
+        tmp.y = Math.min(tmp.y - 0.05, TOP - 0.9);
       }
       wall.localToWorld(focusTarget.copy(tmp));
-      if (climber.mode === 'stand' || climber.mode === 'fall') focusTarget.y = Math.max(focusTarget.y, MAT_TOP + 1.0);
+      if (climber.mode === 'stand' || climber.mode === 'fall') focusTarget.y = Math.max(focusTarget.y, FLOOR + 1.0);
       // far enough back that the whole body, the target hold and some board fit a portrait phone
       const dist = portrait ? 4.25 : 3.95;
-      camDesired.set(focusTarget.x * 0.55, Math.max(MAT_TOP + 0.9, focusTarget.y - 0.15 - 0.75 * s), focusTarget.z + dist - 1.0 * s);
+      camDesired.set(focusTarget.x * 0.55, Math.max(FLOOR + 0.9, focusTarget.y - 0.15 - 0.75 * s), focusTarget.z + dist - 1.0 * s);
       // learning slow motion: dolly in and orbit to a 3/4 side view, on the side away from the
       // reaching hand, so the hips' sink-and-drive toward the wall is visible
       const src = activeTiming();
@@ -771,9 +843,9 @@ export function startGame() {
         camDesired.z = focusTarget.z + (-dx * Math.sin(a) + dz * Math.cos(a)) * k;
       }
     }
-    if (!camInit) { camFocus.copy(focusTarget); camPos.copy(camDesired); camInit = true; }
-    camFocus.lerp(focusTarget, 1 - Math.exp(-dt * 4.5));
-    camPos.lerp(camDesired, 1 - Math.exp(-dt * 3));
+    if (!camInit || snap) { camFocus.copy(focusTarget); camPos.copy(camDesired); camInit = true; }
+    camFocus.lerp(focusTarget, 1 - Math.exp(-dt * kFocus));
+    camPos.lerp(camDesired, 1 - Math.exp(-dt * kPos));
     camera.position.copy(camPos);
     if (shakeAmp > 0.0005) {
       camera.position.x += (Math.random() - 0.5) * shakeAmp;
@@ -781,7 +853,6 @@ export function startGame() {
       shakeAmp *= Math.exp(-dt * 9);
     }
     camera.lookAt(camFocus);
-    const baseFov = portrait ? 60 : 50;
     fovPunch *= Math.exp(-dt * 8);
     const fov = baseFov - fovPunch;
     if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
@@ -792,12 +863,12 @@ export function startGame() {
   let fxDpr = 1;
   const _pr = new V3(), _pr2 = new V3(), _camRight = new V3();
   function projectLocal(local) {
-    _pr.copy(local); wall.localToWorld(_pr);
+    _pr.copy(local); V.wall.localToWorld(_pr);
     _pr.project(camera);
     return { x: (_pr.x + 1) * 0.5 * W, y: (1 - _pr.y) * 0.5 * H, z: _pr.z };
   }
   function screenRadius(local, meters) {
-    _pr.copy(local); wall.localToWorld(_pr);
+    _pr.copy(local); V.wall.localToWorld(_pr);
     _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
     _pr2.copy(_pr).addScaledVector(_camRight, meters);
     _pr.project(camera); _pr2.project(camera);
@@ -880,7 +951,7 @@ export function startGame() {
       const k = cueAt(simT, src.dp, src.w.good);
       if (src.kind === 'flight') {
         const mv = A.flight.mv;
-        const h = HOLD_BY_ID[mv.to];
+        const h = V.hold(mv.to);
         gripPos(mv.to, tmp);
         drawLabel(tmp, holdName(h.type).toUpperCase(), mv.jump ? t('jump') : mv.dyno ? t('dyno') : '');
         drawGlint(tmp.addScaledVector(BUP, 0.05).addScaledVector(NRM, 0.05), teachHold ? 1 : k);
@@ -892,6 +963,10 @@ export function startGame() {
         gripPos(A.P.moves[A.P.moves.length - 1].to, tmp);
         drawLabel(tmp, t('match'), '');
         drawGlint(tmp.addScaledVector(BUP, 0.05).addScaledVector(NRM, 0.05), k);
+      } else if (src.pos) {
+        // a director's timing (the clip): its own spot and words, the same white glint
+        if (src.label) drawLabel(src.pos, src.label, src.sub || '');
+        drawGlint(src.pos, k);
       }
       if (tutorialLeft > 0) drawCoach(src);
     }
@@ -983,9 +1058,12 @@ export function startGame() {
     if (canRest !== restLit) { restLit = canRest; restBtn.classList.toggle('lit', canRest); restBtn.setAttribute('aria-disabled', String(!canRest)); }
     if (canRest && A.energy < A.maxEnergy - 15) tip('rest', restBtn, t('tipRest'));
     if (A && mode === 'climb' && A.state === 'ready' && !fading()) tip('main', mainBtn, t('tipMain'));
-    const hint = hintFor(A);
+    // director hook, every frame the HUD is live (A may be null): it keeps its own HUD parts current,
+    // may rewrite the chips above, and may return { hint, next } to replace the two lines below
+    const D = V.director, own = D && D.hud ? D.hud(A, !!force, dfx) : null;
+    const hint = own && own.hint != null ? own.hint : hintFor(A);
     if (hint !== lastHint) { hud.hint.textContent = hint; lastHint = hint; }
-    const nx = nextChipFor(A);
+    const nx = own && own.next != null ? own.next : nextChipFor(A);
     if (nx !== lastNext) { hud.next.innerHTML = nx; hud.next.style.visibility = nx ? 'visible' : 'hidden'; lastNext = nx; }
   }
   function hintFor(A) {
@@ -1008,7 +1086,7 @@ export function startGame() {
     if (!A || mode !== 'climb' || A.done) return '';
     const mv = A.nextMove();
     if (!mv) return '';
-    const h = HOLD_BY_ID[mv.to];
+    const h = V.hold(mv.to);
     let s = `${mv.finish ? t('nextTop') : t('nextHold')}: <b>${holdName(h.type).toUpperCase()}</b>`;
     if (mv.jump) s += `<span class="tag">${t('jump')}</span>`;
     else if (mv.dyno) s += `<span class="tag">${t('dyno')}</span>`;
@@ -1146,12 +1224,14 @@ export function startGame() {
   function evTime(e) {
     if (LOCK) return simT;
     const now = performance.now();
-    const ts = e && e.timeStamp;
+    const ts = typeof e === 'number' ? e : e && e.timeStamp; // an event, or its timeStamp (fx.evTime)
     const pt = ts > 0 && Math.abs(now - ts) < 1000 ? ts : now;
     return simT + ((pt - lastFrame) / 1000) * (hitstop > 0 || teachHold ? 0 : timeScale);
   }
   function onPress(t) {
     if (paused) return;
+    const D = V.director;
+    if (D && D.onPress && D.onPress(t, dfx)) return; // the director took the tap
     if (mode === 'intro') { finishIntro(); return; }
     if (mode === 'climb' && attempt) {
       if (fading() || climber.entering) return;
@@ -1220,6 +1300,28 @@ export function startGame() {
   setSeg('startSeg', startG); setSeg('overSeg', startG);
   updateRecordLine();
 
+  // ===================== Venue switch =====================
+  // Put another place on screen: its scene and look (world.setView), the climber into its wall
+  // frame, the camera cut. Wall-local coordinates mean nothing in the new wall, so she is left
+  // hidden and no attempt survives: the caller's flow comes next (goTitle, startSession, …) and
+  // places her. Returns the active venue.
+  function setVenue(v) {
+    if (!v || v === V) return V;
+    V.leave();
+    V = v;
+    v.wall.add(climber.root); // Object3D.add() takes it out of the old wall
+    climber.KICK_TOP = v.origin; climber.MAT_TOP = v.dims.floor;
+    climber.hide();
+    climber.frame(v.angle);   // a hidden climber does not refresh its gravity frame
+    world.setView({ near: 0.05, post: null, output: null, final: null, ...v.view, scene: v.scene }); // optional keys: back to their defaults
+    v.setQuality(TIERS[tierIdx]);
+    v.enter(climber);
+    attempt = null; chalkAnim = null; feetOff = false; feetBackAt = 0;
+    popups.length = 0; bursts.length = 0; clearBubbles();
+    camInit = false; camOrbit = 0; shakeAmp = 0; fovPunch = 0; // the camera cuts to the new place
+    return V;
+  }
+
   // ===================== Resize & loop =====================
   function resize() {
     W = window.innerWidth; H = window.innerHeight;
@@ -1264,7 +1366,8 @@ export function startGame() {
       fpsAvg = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
       if (!TEST && fpsAvg < 45 && tierIdx < TIERS.length - 1 && (mode === 'climb' || mode === 'intro')) {
         tierIdx++;
-        world.setQuality(TIERS[tierIdx]);
+        world.setQuality(TIERS[tierIdx]); // renderer, composer, the gym; tags the scene on screen
+        V.setQuality(TIERS[tierIdx]);     // the active venue's own scene (other venues: on setVenue)
         resize();
       }
     }
@@ -1285,24 +1388,27 @@ export function startGame() {
       if (!tipEl.hidden && simT >= tipUntil) tipEl.hidden = true;
       updateFade();
       if (climber.mode === 'climb' && (mode === 'climb' || mode === 'title' || mode === 'topped')) driveClimber();
+      else if (attempt && V.director) choreoHook(attempt); // off the holds (on the rope, falling, standing): the director alone
       if (climber.mode === 'stand') {
         // now and then glance back at the camera over the shoulder, with a smile; after a top she
         // has turned round and looks straight at it
         const cel = climber.celebrating;
         const glance = !cel && (simT % 5.2) > 3.6;
         climber.stand.lookBack = glance;
-        climber.stand.look = cel || glance ? wall.worldToLocal(camLocal.copy(camera.position)) : (climber.stand.boardLook || null);
+        climber.stand.look = cel || glance ? V.wall.worldToLocal(camLocal.copy(camera.position)) : (climber.stand.boardLook || null);
         climber.setExpr(cel || glance ? 'happy' : 'calm');
       }
-      climber.update(sdt, simT, world.angle);
+      climber.update(sdt, simT, V.angle);
       if (TEST) trackApex();
-      world.updateChalk(sdt);
+      V.update(sdt, simT);
+      // director hook: once per unpaused frame, after the climber's pose is final (rope, belayer, …)
+      const D = V.director;
+      if (D && D.update) D.update(sdt, simT, dfx);
       const src1 = activeTiming();
       scheduleBeats(src1);
       moveCues(src1);
       const nextId = attempt && mode === 'climb' && !attempt.done && attempt.nextMove() ? attempt.nextMove().to : null;
-      world.updateLit(simT, nextId, (L) => { if (mode === 'intro') sfx.ledBlip(L.order); });
-      world.updatePads(simT);
+      V.updateMarks(simT, nextId, (L) => { if (mode === 'intro') sfx.ledBlip(L.order); });
     }
     if (mode !== 'title') updateHud(false);
     syncBubbles();
@@ -1340,10 +1446,11 @@ export function startGame() {
       get quality() { return world.quality; }, get apexLog() { return apex.log; }, get teachHold() { return teachHold; },
       start: (g) => startSession(g || 0), startDaily: () => startSession(0, true), skip: () => finishIntro(), sfx, Sound, climber, world,
       TUNE, HOLD_TYPES,
+      get venue() { return V; }, setVenue, fx: dfx,
     };
   }
 
-  world.setAngle(30);
+  V.setAngle(30);
   showDemo();
   requestAnimationFrame((t) => { lastFrame = t; frame(t); });
 }

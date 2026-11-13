@@ -4,7 +4,8 @@ Design: `docs/OUTDOOR_GDD.md`. This file is the contract between the agents that
 code and this file disagree, fix this file (section "Amendments") and tell the orchestrator.
 
 ## Amendments
-(none yet — whoever changes a contract adds a dated line here AND edits the section in place)
+(whoever changes a contract adds a dated line here AND edits the section in place)
+- 2026-11-13 · foundation · §2.7 and §3 rewritten to the landed code. `world.setView` also takes `near`, `post`, `output`, `final` (composer passes) and only changes the keys given; `Venue.view` may carry them. `venue.setQuality` never touches the renderer. `setVenue(v)` specified (climber left hidden, attempt dropped). Hooks: `onEvent` gets every event first (true = consumed), not only unknown ones; `timing` is tri-state (source / null / undefined) and a source may carry `pos`, `label`, `sub`; `choreo` also runs off the holds; `hud(A, force, fx)` may return `{ hint, next }`; `update`, `onPress`, `over` get `fx` as last argument; `over` and `onFall` / `onTop` replace the board only when they return true; `fx` grew (`burst`, `punch`, `hitstop`, `warmPulse`, `tip`, `noteTiming`, `place`, `endAttempt`, `evTime`, state getters); camera `ctx` defined. `startRoute` / `startProject` / `goHub` are wave 2.
 
 ## 0. Rules for everyone
 
@@ -236,7 +237,7 @@ exactly like `generateProblem()` output plus `replica: { routeId, sec }` and `na
 ### 2.7 Venue (`src/venue.js`)
 ```js
 Venue = {
-  id: 'board' | 'crag', scene, wall,            // the climber's root is a child of wall
+  id: 'board' | 'crag', scene, wall,            // the climber's root is a child of wall (setVenue re-parents it)
   angle (getter), setAngle(deg),                // crag: no-op (set by setRoute)
   origin,                                       // world y of the wall origin  (board KICK_TOP, crag 0)
   dims: { top, floor, width },                  // top: wall-local y of the top (board BOARD_H, crag route.length); floor: world y of the landing surface (board MAT_TOP, crag 0)
@@ -244,13 +245,61 @@ Venue = {
   showProblem(p, instant), scheduleSweep(t0), revealAll(t), updateMarks(now, nextId, onFirstOn),
   puff(posLocal, n, power), update(dt, simT), onLand(simT),
   enter(climber), leave(), setQuality(tier),
-  view: { exposure, bloom: { strength, radius, threshold }, far, fov: { portrait, landscape } },
+  view: { exposure, bloom: { strength, radius, threshold }, far, fov: { portrait, landscape },
+          near?, post?, output?, final? },      // optional: camera near plane (0.05) and composer passes, see world.setView
   director: null,                               // set by src/outdoor.js on the crag
 };
-export function boardVenue(world, holds) -> Venue
+export function boardVenue(world, holds) -> Venue   // adapter over createWorld(); enter/leave/setQuality are no-ops
 ```
-`world.js` gains `setView({ scene, exposure, bloom, far })` (swaps the RenderPass scene, bloom
-params, tone-mapping exposure, `camera.far`) and tags the active scene with `userData.tier`.
+JSDoc typedefs of `Venue`, `VenueView`, `Director`, `TimingSource`, `CameraCtx` and `DirectorFx` are in
+`src/venue.js`. What `game.js` does with each member (it never calls `world` for anything in this list):
+- `angle`, `dims.top`, `dims.floor` and `view.fov` are read **live, every frame**. `origin` and
+  `dims.floor` are also copied to `climber.KICK_TOP` / `climber.MAT_TOP`, by `setVenue()` only.
+- `hold(id)` → the hold record; `game.js` reads `.x` (start holds, to stand her below them) and `.type`
+  (a `HOLD_TYPES` key: label, catch sound, chalk hand).
+- `showProblem(p, instant)`: `p` is `session.problem` (a board problem or a Route). `beginProblem` calls
+  it with `instant = false`, then `scheduleSweep(simT + …)`; `revealAll(simT)` when the intro ends.
+- `updateMarks(now, nextId, onFirstOn)`: every unpaused frame. `nextId` = hold id of the next target or
+  null. `onFirstOn(mark)` once per mark as it comes on; `mark.order` = its index in the sweep.
+- `update(dt, simT)`: every unpaused frame in every mode (title included), right after
+  `climber.update()`. `dt` is the scaled sim step (0 during a hitstop, 0.4× in the learning slow motion).
+- `puff(posLocal, n, power)`: chalk/dust at a wall-local point. `onLand(simT)`: she hit the floor.
+- `setQuality(tier)` adapts the venue's **own scene only**. `game.js` calls `world.setQuality(tier)`
+  (pixel ratio, composer, MSAA, the gym) and then `V.setQuality(tier)`; `setVenue()` calls it too.
+  A venue never calls `world.setQuality`.
+
+**`world.js`** (one renderer, one camera, one composer; each venue its own `THREE.Scene`):
+```js
+world.setView({ scene, exposure, bloom, near, far, post, output, final })   // only the keys given change
+world.view       // (getter, read-only) { scene, exposure, bloom, near, far, post: [], output, final: [] }
+world.composer   // (getter) the EffectComposer, null on the low tier
+world.renderer · world.camera · world.quality (tier) · world.scene / world.wall (the gym / the board)
+export const BOARD_VIEW   // { exposure 0.92, bloom { 0.5, 0.3, 0.95 }, near 0.05, far 60 }: today's look
+```
+- Composer chain: `RenderPass(view.scene)` → `UnrealBloomPass(view.bloom)` → `…view.post` →
+  `view.output || OutputPass` → `…view.final`. `post` (a pass, an array or null) works in linear HDR
+  before tone mapping; `output` replaces three's `OutputPass` (it must tone-map and encode itself);
+  `final` runs after the output pass on the display-referred image. `bloom.strength = 0` skips the bloom.
+- Passes belong to the venue: `world.js` sizes them when they enter the chain and on resize, keeps them
+  across the composer rebuild of `setQuality`, never disposes them.
+- `low` has no composer: **no pass runs** and the scene is drawn straight to the canvas, tone-mapped by
+  the renderer (custom `ShaderMaterial`s need `<tonemapping_fragment>` + `<colorspace_fragment>` to match).
+- `setView` tags the scene it shows with `userData.tier`; `setQuality` tags the gym scene and the one on
+  screen (`Climber` reads it in `onBeforeRender` for the outline width and the blob shadow).
+
+**`setVenue(v)`** in `game.js` (tests: `__DP.setVenue(v)`, `__DP.venue`). No-op when `v` is active, else:
+1. `V.leave()` on the old venue, `V = v`.
+2. `v.wall.add(climber.root)`, `climber.KICK_TOP = v.origin`, `climber.MAT_TOP = v.dims.floor`,
+   `climber.hide()`, `climber.frame(v.angle)`.
+3. `world.setView({ near: 0.05, post: null, output: null, final: null, ...v.view, scene: v.scene })`.
+4. `v.setQuality(tier)`, then `v.enter(climber)`.
+5. Drops the attempt, popups, bursts, bubbles and the chalk animation; the camera cuts on the next
+   frame (smoothing, learning orbit, shake and FOV punch reset).
+It does not touch `mode`, the session, the timers or the DOM: the caller's flow comes next and places
+her (she stays hidden until `placeStanding` / `placeClimbing`). `startSession()` calls
+`setVenue(BOARD)` first. The title demo is a board problem: off the board `goTitle()` leaves no attempt
+and a hidden climber. A hidden climber does not refresh its gravity frame: when `crag.setRoute()`
+changes the angle while the crag is already active, call `climber.frame(V.angle)` before placing her.
 
 ### 2.8 Crag venue (`src/crag.js`)
 ```js
@@ -327,16 +376,56 @@ export function installOutdoor(sfx)      // adds to the Sound instance:
 ```
 All existing `Sound` methods keep their signatures. Without `installOutdoor` nothing changes.
 
-## 3. Hooks in game.js (the foundation agent lands them as no-ops; wave 2 uses them)
-`V.director` may define (all optional): `timing(A)` (asked first by `activeTiming`: returns
-`{ kind: 'clip', key, t0, dp, w, hand }` or undefined) · `choreo(A, CT, climber, simT)` (called
-after the `switch` of `driveClimber`; states `clip`, `hung`) · `onEvent(e, fx)` (default case of
-`processEvents`) · `onFall(e, fx)` and `onTop(e, fx)` (return true to replace the board behaviour)
-· `camera(mode, ctx, focusTarget, camDesired)` (return true when it set them) · `hud(A)` ·
-`update(dt, simT)` · `onPress(t)` (return true when consumed) · `over(session)` (result flow instead
-of `gameOver`). `fx` = `{ popup, toast, flash, shake, vibrate, costFloat, puff, sfx, after, fadeCut }`.
-`game.js` also exposes `startRoute(routeId, loadout)`, `startProject(problem)` and
-`goHub(tab)` next to `startSession`, and `window.__DP` (tests) gains `venue`, `startRoute`.
+## 3. Hooks in game.js (landed by the foundation agent as no-ops; wave 2 uses them)
+`V.director` is `null` on the board. A director may define any of the ten hooks below (all optional;
+the same text as JSDoc in `src/venue.js`; `test/e2e.mjs seam` exercises every one on a fake venue).
+`A` is the current attempt, `fx` the facade described under the table.
+
+| Hook | When `game.js` calls it | Return value |
+| --- | --- | --- |
+| `timing(A)` | First thing in `activeTiming()`: mode `climb`, attempt not done. Up to 4 times per frame: return a cached object. | A **TimingSource** = this is the timed action now · `null` = nothing is timed now (silences a flight: auto moves) · `undefined` = not mine, the board decides. |
+| `choreo(A, CT, climber, simT)` | Every unpaused frame with an attempt, before `climber.update()`. On the holds (`climber.mode === 'climb'`, mode `climb` or `topped`) it is the last thing in `driveClimber()`: the board's targets and expression are already in `CT` (= `climber.input`), override what you need (states `clip`, …). In any other climber mode (`hang` on the rope, `fall`, `stand`) it is called alone and `CT` is untouched (state `hung`, lowering). | — |
+| `onEvent(e, fx)` | For **every** attempt event (the board's and any new type), before the board handles it. Not in title mode. | `true` = consumed: the board does nothing for this event. |
+| `onFall(e, fx)` | The `fall` event, unless `onEvent` consumed it. | `true` = the director stages it: the game only calls `sfx.stopRest()` and sets mode `fallen`. The go then ends 0.85 s after she lands (`climber.onLand`, kind `fall`) or when the director calls `fx.endAttempt()`. |
+| `onTop(e, fx)` | The `top` event, after the tutorial bookkeeping, unless `onEvent` consumed it. | `true` = the director stages it: the game only calls `sfx.stopRest()` and sets mode `topped` (no jingle, toast, drop or celebration). The director ends the go with `fx.endAttempt()`; a tap ≥ 0.8 s after the top also ends it unless `onPress` consumes it. |
+| `camera(mode, ctx, focusTarget, camDesired)` | Every frame (also while paused), before the board frames `mode`. | `true` = it wrote the look-at point and the camera position (world coords). Smoothing, shake and the FOV punch still apply. |
+| `hud(A, force, fx)` | In `updateHud()`: every frame while a session exists and mode ≠ `title` (also while paused), plus forced refreshes (`force`: new problem or attempt). The board's chips, score and bar are already written; `A` is null during the intro. | Optional `{ hint, next }`: text of the hint line, HTML of the next-hold chip. |
+| `update(dt, simT, fx)` | Every unpaused frame in every mode, after `climber.update()` and `V.update()` (her pose is final: rope, belayer, shadow focus). `dt` = scaled sim step. | — |
+| `onPress(t, fx)` | The main button (any mode) or a key (Space / Enter / ↑ / J in modes `climb`, `intro`, `topped`), unless paused. `t` is on the simT clock. | `true` = consumed. |
+| `over(session, fx)` | In `gameOver()`: mode is already `over`; HUD, hint, controls, card and bubbles are hidden. | `true` = own result flow: no board jingle, no board result screen. |
+
+**TimingSource** = `{ kind, key, t0, dp, w: { perfect, good, ok }, hand?, pos?, label?, sub? }` (`t0`, `dp`
+on the simT clock; `key` identifies the action, usually its `t0`). The board's kinds are `flight`,
+`feet`, `match`. A director's kind (e.g. `clip`) gets: the learning slow motion and its overlay
+("1", "2", TAP NOW above `hand`), tic-tic-TAC at ⅓, ⅔ and 1 of `dp − t0` (no exhale), the learning
+camera side from `hand`, and the white glint at `pos` (wall-local V3) with `label` / `sub` under it.
+It does not get the launch whoosh or the chalk puff (flight and match only).
+
+**`ctx`** of the camera hook (one object, reused): in `dt` (real seconds), `now` (wall clock, s), `simT`,
+`portrait`, `aspect`, `angle` (`V.angle`), `attempt`, `timing` (the active TimingSource or null),
+`learning` (the slow motion is on), `climber`, `camera`; out (reset before each call) `fov` (base FOV
+in degrees, default `V.view.fov`), `snap` (true = cut, no smoothing this frame), `kFocus` (4.5) and
+`kPos` (3): smoothing rates in 1/s of the look-at point and of the position.
+
+**`fx`** (one object for the life of the page, a director may keep it; `__DP.fx` in tests). Positions
+are wall-local V3 and are copied; times are simT seconds.
+- juice: `popup(pos, text, sub, color, scale)` · `toast(big, small, color, dur)` · `flash(opacity)` ·
+  `shake(amp)` · `vibrate(pattern)` · `costFloat(v)` · `warmPulse()` · `puff(pos, n, power)` (= `V.puff`) ·
+  `burst(pos, color, big)` (ring) · `punch(deg)` (FOV kick) · `hitstop(sec)` · `tip(key, anchorEl, text)`
+  (one-time callout) · `noteTiming(off, q)` (a judged tap: counts toward the end of the learning slow motion) · `sfx`
+- flow: `after(sec, fn)` (simT timer, cleared when the attempt ends) · `fadeCut(fn)` (fn runs at full
+  black) · `place()` (pose her on the wall at the attempt's hands and stance: the start of a go, back on
+  after a rope fall) · `endAttempt()` (→ `session.finishAttempt()`: retry, next or over; never from
+  inside an event hook: `after(0, () => fx.endAttempt())`) · `evTime(e)` (an input event or its
+  `timeStamp` → simT, for the HUD buttons)
+- getters: `mode` (`title|intro|climb|fallen|topped|over`) · `simT` · `paused` · `busy` (a fade cut or
+  the pull-on is running: the board ignores taps) · `attempt` · `session` · `venue`
+
+**Not landed (wave 2):** `startRoute(routeId, loadout)`, `startProject(problem)`, `goHub(tab)` next to
+`startSession`, and `__DP.startRoute`. Board assumptions still in the flow that a `RouteSession` will
+meet: `showCard`, `updateHud(force)` and `hintFor` read `session.log.length` (and `session.daily`,
+`session.g`); the retry toast in `endAttempt` reads `TUNE.attempts`; the pause and quit buttons go to
+the board title (`goTitle`).
 
 ## 4. Files and owners
 

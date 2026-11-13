@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>Deadpoint · hub harness</title>
+<!-- DEV ONLY (never built into dist/): the real src/style.css + src/hub.js over a painted placeholder
+     vista, with fixture saves. The game markup below (#hud, #hint, #controls, #title) is a verbatim copy
+     of index.html so the dock, the CLIP button and the rail are judged next to the real thing.
+     ?fx=new|mid|all  ?screen=board|crag|rack|result|hud  ?bg=sky|sea|cliff  ?lang=it  ?embed=1
+     ?crag= ?route= ?result=onsight|redpoint|worked|none|none2  ?hud=ready|reach|clipping|runout|ground|hung|rest|top|play
+     ?safe=1 (fake notch + home indicator)  ?real=0 (never use src/meta.js / src/gear.js / src/route.js)  ?shots=1 (no dev panel) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
+<style>
+  #vista { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  /* fake device chrome for ?safe=1: where the notch and the home indicator would be */
+  .dev-safe { position: fixed; left: 0; right: 0; z-index: 20; pointer-events: none; background: repeating-linear-gradient(45deg, rgba(255,0,90,.22) 0 6px, rgba(255,0,90,.08) 6px 12px); }
+  .dev-safe.t { top: 0; height: var(--hub-safe-top, 0px); }
+  .dev-safe.b { bottom: 0; height: var(--hub-safe-bottom, 0px); }
+  .dev-safe.b::after { content: ""; position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: rgba(255,255,255,.85); }
+  #dev { position: fixed; right: 6px; top: 6px; z-index: 30; font: 600 11px/1.2 system-ui, sans-serif; color: #dfe; background: rgba(0,0,0,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 6px; max-width: 250px; }
+  #dev summary { cursor: pointer; opacity: .8; }
+  #dev div { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; align-items: center; }
+  #dev span { opacity: .6; width: 100%; }
+  #dev button { font: inherit; color: inherit; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); border-radius: 5px; padding: 3px 6px; }
+  #dev button.on { background: #2ad4e0; color: #012; }
+  #dev pre { margin: 6px 0 0; white-space: pre-wrap; font: 500 10px/1.3 ui-monospace, monospace; opacity: .85; max-height: 160px; overflow: auto; }
+</style>
+</head>
+<body>
+
+<canvas id="vista"></canvas>
+<div id="vignette"></div>
+
+<!-- ===== verbatim from index.html (game HUD and controls) ===== -->
+<header id="hud" hidden>
+  <div class="hud-row">
+    <div class="chip"><span class="g" id="hudGrade">4</span><span class="a" id="hudAngle">20°</span></div>
+    <div id="tries" aria-label="Tentativi" data-i18n-aria="ariaTries"><i></i><i></i><i></i></div>
+    <div class="score"><span id="hudScore">0</span><span id="hudCombo"></span></div>
+    <button id="btnPause" aria-label="Pausa" data-i18n-aria="ariaPause"><svg viewBox="0 0 16 16"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg></button>
+  </div>
+  <div class="energy">
+    <div class="energy-top"><span><span data-i18n="forearms">AVAMBRACCI</span><span id="pumpTag" data-i18n="pump">GHISA</span></span><span id="hudEnergyNum">100</span></div>
+    <div class="bar" id="eBar"><div id="eGhost"></div><div id="eFill"></div><div id="eCap"></div></div>
+  </div>
+  <div id="hudName"></div>
+</header>
+<div id="tip" hidden></div>
+<footer id="hint" hidden><span id="hintText"></span><span id="nextChip"></span></footer>
+<div id="controls" hidden>
+  <button id="btnMain" tabindex="-1" aria-label="Move" data-i18n-aria="ariaMain"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15.5 12 8.5l7 7"/></svg></button>
+  <button id="btnRest" tabindex="-1" aria-disabled="true" aria-label="Shake out" data-i18n-aria="ariaRest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v9M12 3v10M16 5v8M8 13c0 4 1.5 7 5 7s5-3 5-6.5V9"/><path d="M3 8.5c.8-.6 1.6-.6 2.4 0M3 12c.8-.6 1.6-.6 2.4 0" class="w"/></svg><span data-i18n="restLabel">SHAKE</span></button>
+</div>
+
+<!-- ===== verbatim from index.html (the title screen = the BOARD tab) ===== -->
+<section class="screen" id="title" hidden>
+  <div class="screen-inner">
+    <div class="eyebrow" data-i18n="titleEyebrow">Board LED regolabile · 20°–70°</div>
+    <h1 class="logo">DEAD<br><span>POINT</span></h1>
+    <p class="lede" data-i18n="lede">Prendi ogni presa nel punto morto del lancio, gestisci la ghisa e chiudi il blocco con le mani sul top.</p>
+    <div class="legend">
+      <span><i class="dot" style="color:var(--led-start);background:var(--led-start)"></i><span data-i18n="legStart">Partenza</span></span>
+      <span><i class="dot" style="color:var(--led-hand);background:var(--led-hand)"></i><span data-i18n="legHand">Mani e piedi</span></span>
+      <span><i class="dot" style="color:var(--led-finish);background:var(--led-finish)"></i><span data-i18n="legFinish">Top</span></span>
+      <span><i class="dot" style="color:var(--led-foot);background:var(--led-foot)"></i><span data-i18n="legFoot">Solo piedi</span></span>
+    </div>
+    <ol class="how">
+      <li><span data-i18n="how1"><b>Tocca il pulsante</b> per lanciarti verso la presa illuminata.</span></li>
+      <li><span data-i18n="how2"><b>Guarda la scalatrice</b>: carica due volte, spinge, e <b>tocca quando si ferma in alto</b> con la mano aperta sulla presa. <small>Tic, tic, TAC: si tocca sul TAC. Perfetto = meno fatica.</small></span></li>
+      <li><span data-i18n="how3"><b>Su una maniglia</b> martella il tasto a destra per scuotere le braccia. <small>Più veloce = più recupero. Solo sulle maniglie.</small></span></li>
+    </ol>
+    <div class="seg-label" data-i18n="startFrom">Parti da</div>
+    <div class="seg" id="startSeg">
+      <button id="sg0" data-g="0" aria-pressed="true">4<small>20°</small></button>
+      <button id="sg3" data-g="3" aria-pressed="false">6a+<small>35°</small></button>
+      <button id="sg6" data-g="6" aria-pressed="false">7a<small>45°</small></button>
+      <button id="sg8" data-g="8" aria-pressed="false">7b<small>50°</small></button>
+    </div>
+    <button class="btn" id="btnStart" data-i18n="btnStart">Inizia sessione</button>
+    <button class="btn ghost daily" id="btnDaily"><span data-i18n="btnDaily">Blocco del giorno</span><small id="dailyLine"></small></button>
+    <div class="meta" id="recordLine">Tre tentativi per blocco. Meglio con l'audio.</div>
+  </div>
+</section>
+
+<div id="hubRoot"></div>
+
+<div class="dev-safe t"></div><div class="dev-safe b"></div>
+<details id="dev" hidden><summary>hub harness</summary><div id="devBody"></div><pre id="devLog"></pre></details>
+
+<script type="module" src="./hub.js"></script>
+</body>
+</html>

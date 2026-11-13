@@ -8,3 +8,5 @@ test/shots/
 dev/salvage/
 dev/progress/
 test/shots_dev/
+dev/.build-*/
+dev/review-*/

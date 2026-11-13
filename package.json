@@ -11,8 +11,16 @@
     "sim": "node test/sim.mjs 400",
     "check:gen": "node test/gen_check.mjs",
     "test:e2e": "node test/e2e.mjs flow",
+    "test:seam": "node test/e2e.mjs seam",
     "test:shots": "node test/e2e.mjs visual",
     "test:audio": "node test/audio_check.mjs",
+    "check:route": "node test/route_check.mjs",
+    "sim:route": "node test/sim_route.mjs",
+    "check:meta": "node test/meta_check.mjs",
+    "check:music": "node test/music_check.mjs",
+    "shots:crag": "GPU=1 node test/crag_shots.mjs",
+    "shots:rope": "GPU=1 node test/rope_shots.mjs",
+    "shots:hub": "GPU=1 node test/hub_shots.mjs",
     "test": "npm run check:gen && npm run sim && npm run build && npm run test:e2e"
   },
   "dependencies": {

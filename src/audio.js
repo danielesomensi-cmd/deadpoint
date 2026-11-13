@@ -72,6 +72,10 @@ export class Sound {
     this.perfectN = 0;
     this.tickN = 0; this.lastTickT = -9;
     this.skipHitT = -1;
+    // Open Air (src/audio-outdoor.js installOutdoor): the venue engine. null = this file alone, the
+    // gym as it always was. Every `this.od` hook below returns false while the venue is the gym.
+    this.od = null;
+    this.riserBus = null;  // where the flight riser goes (the venue's music bus; null = the gym's)
   }
 
   // Must be called from a user gesture (or with an OfflineAudioContext for tests).
@@ -109,7 +113,7 @@ export class Sound {
 
     this.verb = c.createConvolver();
     this.verb.buffer = this.impulse(low ? 2 : 3.4, 3.2);
-    const verbRet = c.createGain(); verbRet.gain.value = 0.5;
+    const verbRet = this.verbRet = c.createGain(); verbRet.gain.value = 0.5;
     this.verb.connect(verbRet); verbRet.connect(this.master);
 
     this.sfx = c.createGain(); this.sfx.gain.value = 0.9; this.sfx.connect(this.master);
@@ -163,7 +167,7 @@ export class Sound {
     // Room tone: ventilation hum, always on, very quiet.
     const room = c.createBufferSource(); room.buffer = this.brown; room.loop = true;
     const roomLP = c.createBiquadFilter(); roomLP.type = 'lowpass'; roomLP.frequency.value = 320;
-    const roomG = c.createGain(); roomG.gain.value = 0.014;
+    const roomG = this.roomG = c.createGain(); roomG.gain.value = 0.014;
     room.connect(roomLP); roomLP.connect(roomG); roomG.connect(this.master); room.start();
 
     this.applyIntensity(this.intensity(0), 0, true);
@@ -175,6 +179,7 @@ export class Sound {
       this.thudNext = c.currentTime + 4;
       this.timer = setInterval(() => this.schedule(), 25);
     }
+    if (this.od) this.od.init();
   }
 
   // ---------- persistent voices ----------
@@ -445,6 +450,7 @@ export class Sound {
     this.run(c.currentTime + 0.14, c.currentTime);
   }
   run(ahead, now) {
+    if (this.od && this.od.run(ahead, now)) return; // a crag or the hub: its own conductor, ambience and heartbeat
     const sd = 60 / this.bpm / 4;
     if (this.nextT < now - 0.2) this.nextT = now + 0.02;
     this.applyIntensity(this.intensity(now), now);
@@ -552,7 +558,7 @@ export class Sound {
     this.padLP.frequency.cancelScheduledValues(t);
     this.padLP.frequency.setTargetAtTime(2400, t, Math.max(0.05, T / 3));
     const hold = T + 1.6; // slow motion stretches the real flight: hold the peak until the TAC cuts it
-    const cut = c.createGain(); cut.gain.value = 1; cut.connect(this.music);
+    const cut = c.createGain(); cut.gain.value = 1; cut.connect(this.riserBus || this.music);
     const a = this.noise({ t, dur: hold, buf: 'pink', type: 'bandpass', f: 400, f2: 5000, sweep: T, Q: 1.6, g: 0.0002, dest: cut });
     const b = this.noise({ t, dur: hold, buf: 'white', type: 'highpass', f: 6000, Q: 0.7, g: 0.0002, dest: cut });
     for (const [n, peak] of [[a, 0.5], [b, 0.22]]) {
