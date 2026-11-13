@@ -4,6 +4,7 @@
 // says what is unlocked, this file only knows what each thing does once it is on the harness.
 import { TUNE, gradeParams, clamp, MAX_G } from './logic.js';
 import { GEAR_SLOTS, DRAWS_MIN, DRAWS_MAX, DEFAULT_LOADOUT, ropeNeed } from './shapes.js';
+import { ROUTE_TUNE, ropeFall } from './route.js'; // the fall formula is the rules' own (only read inside functions)
 
 // ---------- The items ----------
 // kg: what it weighs. start: owned from the first launch (everything else is earned, see meta.js).
@@ -133,62 +134,70 @@ export function recommend(routeRow, owned) {
 }
 
 // ---------- Readouts: what this rack does on this route ----------
-// The fall formula of the rules (GDD §2.3, route.js fallIfNow): 2 x (waist above the last clipped
-// bolt) + slack + stretch x rope out (+ clipSlack with the rope in her hand); a fall that would stop
-// within groundClear of the ground ends on it. The waist hangs waistDrop under the midpoint of the
-// hands, the belayer pays out ropeBase before the rope reaches the foot of the route.
-// These five mirror ROUTE_TUNE in route.js (gear.js does not import it: the rack must load without
-// the rules); test/meta_check.mjs compares the two whenever route.js is there.
-// The rest is only for the estimate without a Route: the usual height of the first hanger, the usual
+// The fall itself is the rules' own: route.js ropeFall() (GDD §2.3: 2 x waist above the last clipped
+// bolt + slack + stretch x rope out, + clipSlack with the rope in her hand; a fall that would stop
+// within groundClear of the ground ends on it) and ROUTE_TUNE (waist under the hands, rope between
+// the belayer and the foot of the route), read at call time so a tuned sim reads the same numbers.
+// FALL is only for the estimate without a Route: the usual height of the first hanger, the usual
 // gap under the chains, how far under a bolt her waist still is at the last stance it can be clipped
 // from (on the bolts where that is closest), and her waist under the chains at the anchor.
-export const FALL = { slack: 0.6, clipSlack: 1.2, groundClear: 1, waistDrop: 0.8, ropeBase: 1.5, firstBolt: 3.0, lastBolt: 2.35, lastClip: 0.1, topDrop: 1.28 };
+export const FALL = { firstBolt: 3.0, lastBolt: 2.35, lastClip: 0.1, topDrop: 1.28 };
 
-// One fall, in metres, from waist height h with the last clipped bolt at height yBolt. A fall that
-// reaches the ground counts for its height (nobody falls further than the way down).
-function fallDist(h, yBolt, stretch, clipping) {
-  const d = 2 * Math.max(0, h - yBolt) + FALL.slack + stretch * (h + FALL.ropeBase) + (clipping ? FALL.clipSlack : 0);
-  return h - d < FALL.groundClear ? Math.max(0, h) : d;
-}
+// a fall as the readout counts it: { dist, ground }; a fall to the ground counts for its height
+const NO_FALL = { dist: 0, ground: false };
+const longer = (a, b) => (b.dist > a.dist ? b : a);
 
-// The longest fall the rope may have to hold on a go that clips every bolt she has a draw for: the
-// lowest bolts first (what the CLIP button offers), each at the last stance of its range and with
-// the rope in her hand. Bolts she has no draw for stay bare, so from the last draw up it is one
-// run-out. An upper bound of route.js fallIfNow() over such a go: no fall there can be longer.
+// The longest fall of a go that hangs `draws` draws on a Route: the lowest bolts first (what the CLIP
+// button offers), each at the last stance of its range and with the rope in her hand. Bolts she has
+// no draw for stay bare, so from the last draw up it is one run-out. An upper bound of route.js
+// fallIfNow() over such a go: no fall there can be longer.
 // Links are left out twice: she cannot fall while cruising, and a bolt inside a link (`auto`) is
 // clipped by the cruise, at its resume stance, with nothing in her hand.
-// Falls before the first clip are not rope falls (see groundZone).
-function worstFallOnRoute(route, draws, stretch, preclip) {
+// Falls before the first clip are not rope falls (see groundZone). null: not a usable Route.
+function fallsOnRoute(route, draws, stretch, preclip) {
   const y = {};
   for (const h of route.holds) y[h.id] = h.y;
-  const W = [];
+  const W = [], drop = ROUTE_TUNE.waist;
   let L = route.start.L, R = route.start.R;
-  W.push((y[L] + y[R]) / 2 - FALL.waistDrop);
-  for (const mv of route.moves) { if (mv.hand === 'L') L = mv.to; else R = mv.to; W.push((y[L] + y[R]) / 2 - FALL.waistDrop); }
+  W.push((y[L] + y[R]) / 2 - drop);
+  for (const mv of route.moves) { if (mv.hand === 'L') L = mv.to; else R = mv.to; W.push((y[L] + y[R]) / 2 - drop); }
   if (!W.every(Number.isFinite)) return null;
   const B = route.bolts, n = route.moves.length;
-  let worst = 0, last = -1, used = 0, next = 0;
+  let worst = NO_FALL, last = -1, used = 0, next = 0;
   if (preclip && B.length) { last = 0; used = 1; next = 1; } // the stick clip hangs one of her draws on bolt 1
   for (let s = 0; s <= n; s++) {
     for (; next < B.length; next++) {
       const b = B[next];
       if (s < (b.auto ? b.resume : b.clipLast)) break;
       if (used >= draws) continue;                            // no draw left: the bolt goes by
-      if (!b.auto && last >= 0) worst = Math.max(worst, fallDist(W[s], num(B[last].y), stretch, true));
+      if (!b.auto && last >= 0) worst = longer(worst, ropeFall(W[s], num(B[last].y), stretch, true));
       last = next; used++;
     }
-    if (last >= 0 && (s === n || !route.moves[s].auto)) worst = Math.max(worst, fallDist(W[s], num(B[last].y), stretch, false));
+    if (last >= 0 && (s === n || !route.moves[s].auto)) worst = longer(worst, ropeFall(W[s], num(B[last].y), stretch, false));
   }
   return worst;
 }
 // The same reading without a Route: evenly spaced bolts, every one clipped by hand.
-function worstFallOnRow(row, draws, stretch) {
+function fallsOnRow(row, draws, stretch) {
   const n = row.bolts, y0 = Math.min(FALL.firstBolt, row.length * 0.4), y1 = Math.max(y0, row.length - FALL.lastBolt);
   const at = (i) => (n === 1 ? y0 : y0 + ((y1 - y0) * i) / (n - 1));
   const k = Math.min(draws, n);
-  let worst = 0;
-  for (let i = 1; i < k; i++) worst = Math.max(worst, fallDist(at(i) - FALL.lastClip, at(i - 1), stretch, true));
-  return k > 0 ? Math.max(worst, fallDist(Math.max(0, row.length - FALL.topDrop), at(k - 1), stretch, false)) : 0;
+  if (k < 1) return NO_FALL;
+  let worst = NO_FALL;
+  for (let i = 1; i < k; i++) worst = longer(worst, ropeFall(at(i) - FALL.lastClip, at(i - 1), stretch, true));
+  return longer(worst, ropeFall(Math.max(0, row.length - FALL.topDrop), at(k - 1), stretch, false));
+}
+// The worst fall a rack makes her risk: the smallest of the above over every number of draws she can
+// hang (skipping is legal: a draw she carries never forces a longer fall than leaving it on the
+// harness would), so one more draw never lengthens it and draws beyond the bolts change nothing.
+function worstFallOf(falls, draws, bolts) {
+  let best = null;
+  for (let k = Math.max(1, Math.min(draws, bolts)); k >= 1; k--) {
+    const f = falls(k);
+    if (f === null) return null;
+    if (best === null || f.dist < best.dist) best = f;
+  }
+  return best;
 }
 
 // Rough energy of a clean go split into what the rack scales and what it does not, from the row
@@ -214,29 +223,31 @@ function economy(row, preclip) {
   };
 }
 
-// The three live readouts of the rack screen (GDD §3, §8) + two extras:
+// The three live readouts of the rack screen (GDD §3, §8) + three extras:
 //   weightKg     what she carries (see rackKg), 0.1 kg
 //   effortPct    estimated change of the energy a clean go costs, in whole % against a bare climber
 //                (no draws, a weightless rope, all-round shoes, no fitness): the rack adds; the right
 //                shoes, Power, Endurance and a warm-up take away
-//   worstFall    metres (0.1): the longest fall the rope may have to hold (see worstFallOnRoute); read
-//                from the real bolts and stances when the full Route is passed, else estimated from the row
+//   worstFall    metres (0.1): the longest fall this rack makes her risk once the first bolt is clipped
+//                (see fallsOnRoute / worstFallOf); read from the real bolts and stances when the full
+//                Route is passed, else estimated from the row
 //   restsUsable / restsTotal   rests this rack can use / rests of the route (kneebars need the kneepad)
 //   warnings     as in Mods
 //   groundZone   extra: metres she climbs before the first clip, where every fall ends on the ground
 //                (the height of the first hanger; 0 with the stick clip)
 //   bareBolts    extra: bolts she has no draw for
+//   worstGround  extra: true when that worst fall reaches the ground (it then counts for its height)
 export function readouts(loadout, routeRow, ctx = {}, route = null) {
   const lo = sanitizeLoadout(loadout), row = rowOf(routeRow), m = loadoutMods(lo, row, ctx);
   const E = economy(row, m.preclip), total = E.move + E.hang + E.fixed, usedDraws = Math.min(lo.draws, row.bolts);
   const costMult = m.costK * (1 + m.drawCost * (lo.draws - usedDraws / 2));              // a draw leaves the harness at every bolt
-  const drainMult = m.drainK * (1 + m.dragPerM * (row.length / 2 + FALL.ropeBase));     // rope out averages half the route
+  const drainMult = m.drainK * (1 + m.dragPerM * (row.length / 2 + ROUTE_TUNE.ropeBase));     // rope out averages half the route
   // against the same climber with nothing on her (and, for the stick clip, with bolt 1 still to clip)
   const E0 = m.preclip ? economy(row, false) : E, total0 = E0.move + E0.hang + E0.fixed;
   const effort = total0 > 0 ? (E.move * costMult + E.hang * drainMult + E.fixed) / total0 : 1;
   const real = route && typeof route === 'object' && Array.isArray(route.bolts) && route.bolts.length && Array.isArray(route.moves) && Array.isArray(route.holds) && route.start && typeof route.start === 'object';
-  let worst = real ? worstFallOnRoute(route, lo.draws, m.stretch, m.preclip) : null;
-  if (worst === null) worst = worstFallOnRow(row, lo.draws, m.stretch);
+  let worst = real ? worstFallOf((k) => fallsOnRoute(route, k, m.stretch, m.preclip), lo.draws, route.bolts.length) : null;
+  if (worst === null) worst = worstFallOf((k) => fallsOnRow(row, k, m.stretch), lo.draws, row.bolts) || NO_FALL;
   const first = real && Number.isFinite(Number(route.bolts[0].y)) ? Number(route.bolts[0].y) : row.bolts ? Math.min(FALL.firstBolt, row.length * 0.4) : 0;
   let restsTotal, kneebars;
   if (route && typeof route === 'object' && Array.isArray(route.secs)) {
@@ -249,10 +260,11 @@ export function readouts(loadout, routeRow, ctx = {}, route = null) {
   return {
     weightKg: round(m.weightKg, 10),
     effortPct: Math.round(100 * (effort - 1)),
-    worstFall: round(worst, 10),
+    worstFall: round(worst.dist, 10),
     restsUsable: restsTotal - (m.kneebar ? 0 : kneebars), restsTotal,
     warnings: m.warnings.slice(),
     groundZone: m.preclip ? 0 : round(first, 10),
     bareBolts: Math.max(0, row.bolts - lo.draws),
+    worstGround: worst.ground,
   };
 }

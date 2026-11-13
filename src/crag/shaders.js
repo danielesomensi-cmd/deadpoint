@@ -39,6 +39,12 @@ export function makeUniforms() {
     uRkDetail: u(new V4(0.9, 0.45, 0.4, 0.14)),             // normal strength coarse, fine; crease darkness; grain
     uRkLight: u(new V4(1, 1, 0.25, 0)),                     // sun gain, ambient gain, warm terminator, -
     uChalkCol: u(new C(0.93, 0.92, 0.88)), uRubberCol: u(new C(0.035, 0.035, 0.04)), uChalkGlow: u(new C(1.6, 1.6, 1.6)),
+    uMark: u(new V3(1e6, -1, 0)),                           // reveal sweep front (order units), id of the next hold, -
+    uTer: u(new V4(3.2, 3, 0.14, 1)), uTerCol: u(new C(0.6, 0.55, 0.45)),   // terraces: step (m), warp (m), wall share, amount
+    uSeaDeep: u(new C(0.02, 0.12, 0.2)), uSeaShallow: u(new C(0.1, 0.5, 0.5)), uFoamCol: u(new C(1, 1, 1)),
+    uSeaP: u(new V4(0.07, 0.9993, 0.62, 1)),                // ripple amplitude, cos(half width) of the glitter path, sparkle threshold, glitter gain
+    uShore: u(null), uShoreP: u(new V4(1 / 2048, 0.5, 0, 0)),  // shore map: 1 / world size, foam level, -, -
+    uShaftCol: u(new C(1, 0.85, 0.6)), uPx: u(800),           // light shafts; pixels per unit of tan (point sprites)
   };
 }
 const pick = (U, names) => { const o = {}; for (const n of names) o[n] = U[n]; return o; };
@@ -92,9 +98,12 @@ attribute vec2 aUY;      // pattern coordinates: upright section coordinate, hei
 attribute vec4 aBake;    // sun visibility, ambient occlusion, relief mask (0 corridor .. 1 free), wet / tufa
 attribute vec3 aTint;
 #ifdef HOLD
-attribute vec4 aMark;    // chalk amount (0..1 revealed, >1 breathing), kind (0 chalk, 1 rubber), sun visibility, AO
-varying vec4 vMark;
-varying vec3 vCol;
+attribute vec4 aMark;    // order in the reveal sweep, kind (0 chalk, 1 rubber), sun visibility and AO of the rock under it
+attribute float aHold;   // hold id
+uniform vec3 uMark;
+uniform float uTime;
+varying vec4 vMark;      // breathing (the next hold), kind, sweep flash, -
+varying vec3 vCol;       // r: where the chalk / rubber sits, g: sculpted darkness (contact line)
 #endif
 varying vec3 vWorld, vNrm, vTint;
 varying vec2 vUY;
@@ -109,15 +118,13 @@ void main() {
   #include <worldpos_vertex>
   #include <shadowmap_vertex>
   #ifdef HOLD
-    vec4 wl = instanceMatrix * vec4(position, 1.0);            // wall-local: the pattern continues from the rock behind
-    mat3 im = mat3(instanceMatrix);
-    vec3 nl = im * (normal / vec3(dot(im[0], im[0]), dot(im[1], im[1]), dot(im[2], im[2])));
-    vWorld = (modelMatrix * wl).xyz;
-    vNrm = normalize(mat3(modelMatrix) * nl);
-    vUY = wl.xy;
+    vWorld = (modelMatrix * vec4(position, 1.0)).xyz;          // all the holds of a route are one mesh in wall-local coords:
+    vNrm = normalize(mat3(modelMatrix) * normal);              // the rock pattern continues from the face behind them
+    vUY = position.xy;
     vBake = vec4(aMark.z, aMark.w, 0.0, 0.0);
     vTint = vec3(1.0);
-    vMark = aMark;
+    float isNext = 1.0 - step(0.5, abs(aHold - uMark.y));
+    vMark = vec4(isNext * (0.5 + 0.5 * sin(uTime * 4.2)), aMark.y, max(0.0, 1.0 - abs(uMark.x - aMark.x) * 0.5), 0.0);
     vCol = color;
   #else
     vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
@@ -183,19 +190,24 @@ void main() {
   float glow = 0.0;
   #ifdef HOLD
     alb *= vCol.g;                                               // contact line and crevices sculpted into the hold
-    float mk = clamp(vCol.r * min(vMark.x, 1.0), 0.0, 1.0);
+    float mk = clamp(vCol.r, 0.0, 1.0);
     alb = mix(alb, mix(uChalkCol, uRubberCol, vMark.y), mk * mix(0.94, 0.85, vMark.y));
-    glow = max(vMark.x - 1.0, 0.0) * vCol.r * (1.0 - vMark.y);
+    glow = (vMark.x * 0.9 + vMark.z * 1.3) * (0.35 + 0.65 * vCol.r) * (1.0 - vMark.y);
   #endif
   // light
   float ndl = dot(N, uSunDir);
   float vis = smoothstep(0.40, 0.60, vBake.x + (d1.a - 0.5) * 0.22);
   float sh = getShadowMask();
   float lit = toon4(ndl) * vis * sh;
+  #ifndef NEAR
+    lit *= cloudShadow(vWorld);
+  #endif
   float term = smoothstep(0.25, 0.5, vBake.x) * (1.0 - smoothstep(0.5, 0.8, vBake.x));   // a saturated stroke along the terminator
   vec3 amb = mix(uBounceCol, uSkyCol, N.y * 0.5 + 0.5) * vBake.y * uRkLight.y;
   vec3 col = alb * (uSunCol * (lit * uRkLight.x + term * uRkLight.z * 0.3) + amb);
-  col += uChalkGlow * glow;
+  #ifdef HOLD
+    col += uChalkGlow * glow;
+  #endif
   col = airPerspective(col, vWorld);
   gl_FragColor = vec4(col, 1.0);
   ${OUT}
@@ -210,7 +222,7 @@ export function rockMaterial(U, { near = true, hold = false, wallUp = new V3(0, 
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uWallUp: { value: wallUp },
       ...pick(U, ['uTime', 'uSunDir', 'uSunCol', 'uSkyCol', 'uBounceCol', 'uHazeWarm', 'uHazeCool', 'uSkyZen', 'uSkyMid', 'uFog', 'uCloudSh', 'uNoise', 'uRock',
         'uRkBase', 'uRkBed', 'uRkStreak', 'uRkPatina', 'uRkDark', 'uRkPolish', 'uRkScale', 'uRkBedP', 'uRkStreakP', 'uRkThr', 'uRkMix', 'uRkDetail', 'uRkLight',
-        'uChalkCol', 'uRubberCol', 'uChalkGlow']),
+        'uChalkCol', 'uRubberCol', 'uChalkGlow', 'uMark']),
     },
     vertexShader: ROCK_VERT, fragmentShader: ROCK_FRAG,
   });
@@ -218,7 +230,10 @@ export function rockMaterial(U, { near = true, hold = false, wallUp = new V3(0, 
 
 // ---- decals on the rock: chalk, ticks, rubber, drop shadows, rust, pocket mouths ----------------
 const DECAL_VERT = /* glsl */`
-attribute vec4 aDec;     // atlas cell, opacity, glow (the next hold breathes), -
+attribute vec4 aDec;     // atlas cell, opacity, hold id (-1: none), order in the reveal sweep
+uniform vec3 uMark;
+uniform float uTime;
+varying float vGlow;
 attribute vec4 aDecCol;  // colour, lit flag (0 = flat colour, e.g. a shadow)
 attribute vec2 aDecLit;  // sun visibility and AO of the rock under it
 uniform float uCells;
@@ -238,6 +253,7 @@ void main() {
   float c = floor(aDec.x + 0.5);
   vUv = (vec2(mod(c, uCells), uCells - 1.0 - floor(c / uCells)) + uv) / uCells;
   vDec = aDec; vDecCol = aDecCol; vLit = aDecLit;
+  vGlow = step(-0.5, aDec.z) * ((1.0 - step(0.5, abs(aDec.z - uMark.y))) * (0.5 + 0.5 * sin(uTime * 4.2)) * 0.9 + max(0.0, 1.0 - abs(uMark.x - aDec.w) * 0.5) * 1.3);
   vec4 wl = instanceMatrix * vec4(position, 1.0);
   vWorld = (modelMatrix * wl).xyz;
   vNrm = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * normal));
@@ -248,6 +264,7 @@ uniform vec3 uChalkGlow;
 varying vec2 vUv;
 varying vec4 vDec, vDecCol;
 varying vec2 vLit;
+varying float vGlow;
 varying vec3 vWorld, vNrm;
 #include <common>
 #include <packing>
@@ -263,7 +280,7 @@ void main() {
   float lit = toon4(dot(N, uSunDir)) * smoothstep(0.40, 0.60, vLit.x) * getShadowMask();
   vec3 amb = mix(uBounceCol, uSkyCol, N.y * 0.5 + 0.5) * vLit.y;
   vec3 col = vDecCol.rgb * mix(vec3(1.0), uSunCol * lit + amb, vDecCol.a);
-  col += uChalkGlow * vDec.z * a;
+  col += uChalkGlow * vGlow * a;
   col = airPerspective(col, vWorld);
   gl_FragColor = vec4(col, a);
   ${OUT}
@@ -274,7 +291,7 @@ export function decalMaterial(U, cells) {
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), uCells: { value: cells },
-      ...pick(U, ['uTime', 'uSunDir', 'uSunCol', 'uSkyCol', 'uBounceCol', 'uHazeWarm', 'uHazeCool', 'uSkyZen', 'uSkyMid', 'uFog', 'uCloudSh', 'uNoise', 'uAtlas', 'uChalkGlow']),
+      ...pick(U, ['uTime', 'uSunDir', 'uSunCol', 'uSkyCol', 'uBounceCol', 'uHazeWarm', 'uHazeCool', 'uSkyZen', 'uSkyMid', 'uFog', 'uCloudSh', 'uNoise', 'uAtlas', 'uChalkGlow', 'uMark']),
     },
     vertexShader: DECAL_VERT, fragmentShader: DECAL_FRAG,
   });
@@ -359,7 +376,7 @@ void main() {
   // cumulus: a soft-edged threshold of two octaves on a flattened dome, lit from the sun's side
   vec2 cp = d.xz / (d.y + 0.22);
   vec2 drift = uTime * uCloud.z * vec2(1.0, 0.3);
-  vec2 q = cp * 0.11 + drift;
+  vec2 q = cp * vec2(0.2, 0.3) + drift;                              // wider than deep: flat-bottomed banks
   float n = texture2D(uNoise, q).r * 0.62 + texture2D(uNoise, q * 3.1 + 0.4).g * 0.38;
   #ifdef SKY_FULL
     vec2 toSun = normalize(uSunDir.xz) * 0.012;
@@ -391,6 +408,311 @@ export function skyMaterial(U, full = true) {
     uniforms: pick(U, ['uTime', 'uSunDir', 'uSunCol', 'uSkyCol', 'uBounceCol', 'uHazeWarm', 'uHazeCool', 'uSkyZen', 'uSkyMid', 'uFog', 'uCloudSh', 'uNoise',
       'uSunDisc', 'uSunSize', 'uSunGlow', 'uCloudLit', 'uCloudShade', 'uCloud', 'uCirrus']),
     vertexShader: SKY_VERT, fragmentShader: SKY_FRAG,
+  });
+}
+
+const SHARED = ['uTime', 'uSunDir', 'uSunCol', 'uSkyCol', 'uBounceCol', 'uHazeWarm', 'uHazeCool', 'uSkyZen', 'uSkyMid', 'uFog', 'uCloudSh', 'uNoise'];
+
+// ---- terrain: ground, slopes, plateau, ridge layers, boulders (albedo painted per vertex) ---------
+const TERRAIN_VERT = /* glsl */`
+attribute vec4 aBake;    // sun visibility, ambient occlusion, terrace mask, flatness of the paint (1 = no dabs: ridges)
+varying vec3 vWorld, vNrm, vCol;
+varying vec4 vBake;
+#include <common>
+#include <shadowmap_pars_vertex>
+void main() {
+  #include <beginnormal_vertex>
+  #include <defaultnormal_vertex>
+  #include <begin_vertex>
+  #include <project_vertex>
+  #include <worldpos_vertex>
+  #include <shadowmap_vertex>
+  vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+  vNrm = normalize(mat3(modelMatrix) * normal);
+  vCol = color; vBake = aBake;
+}`;
+const TERRAIN_FRAG = /* glsl */`
+varying vec3 vWorld, vNrm, vCol;
+varying vec4 vBake;
+uniform vec4 uTer;
+uniform vec3 uTerCol;
+#include <common>
+#include <packing>
+#include <bsdfs>
+#include <lights_pars_begin>
+#include <shadowmap_pars_fragment>
+#include <shadowmask_pars_fragment>
+${COMMON}
+void main() {
+  vec3 N = normalize(vNrm);
+  vec4 n1 = texture2D(uNoise, vWorld.xz * 0.0043);
+  vec4 n2 = texture2D(uNoise, vWorld.xz * 0.061 + 0.3);
+  float dab = 1.0 - vBake.w;
+  // painted dabs: two tones of every colour, broken along the noise
+  float n3 = texture2D(uNoise, vWorld.xz * 0.47 + 0.7).a;                      // fine dabs: only the ground near the camera resolves them
+  vec3 alb = vCol * (1.0 + dab * (0.30 * (smoothstep(0.42, 0.58, n2.r) - 0.5) + 0.22 * (smoothstep(0.4, 0.6, n1.b) - 0.5) + 0.15 * (smoothstep(0.4, 0.6, n3) - 0.5)));
+  // cultivated terraces: a pale dry-stone line every few metres of height, fields alternating between them
+  float th = (vWorld.y + (n1.g - 0.5) * uTer.y) / uTer.x, tf = fract(th);
+  float wallLine = (1.0 - smoothstep(uTer.z * 0.6, uTer.z, tf)) * vBake.z * uTer.w;
+  alb = mix(alb * (1.0 + 0.16 * vBake.z * (mod(floor(th), 2.0) - 0.5)), uTerCol, wallLine * 0.85);
+  float ndl = dot(N, uSunDir) + (n2.g - 0.5) * 0.12 * dab;
+  float lit = toon4(ndl) * vBake.x * getShadowMask() * cloudShadow(vWorld);
+  vec3 amb = mix(uBounceCol, uSkyCol, N.y * 0.5 + 0.5) * vBake.y;
+  vec3 col = alb * (uSunCol * lit + amb);
+  col = airPerspective(col, vWorld);
+  gl_FragColor = vec4(col, 1.0);
+  ${OUT}
+}`;
+export function terrainMaterial(U) {
+  return new THREE.ShaderMaterial({
+    name: 'cragTerrain', lights: true, vertexColors: true,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...pick(U, [...SHARED, 'uTer', 'uTerCol']) },
+    vertexShader: TERRAIN_VERT, fragmentShader: TERRAIN_FRAG,
+  });
+}
+
+// ---- foliage: instanced trees, bushes and grass; they sway in the wind -------------------------------
+const FOLIAGE_VERT = /* glsl */`
+uniform float uTime, uSway;
+uniform vec4 uWind;
+varying vec3 vWorld, vNrm, vTint;
+varying float vH;
+void main() {
+  vec4 w = modelMatrix * (instanceMatrix * vec4(position, 1.0));
+  vec3 base = (modelMatrix * (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0))).xyz;
+  float h = max(w.y - base.y, 0.0), ph = base.x * 0.37 + base.z * 0.23;
+  float s = (sin(uTime * uWind.w + ph) + 0.5 * sin(uTime * uWind.w * 2.3 + ph * 1.7)) * uWind.z * uSway;
+  w.xz += uWind.xy * s * h * (0.4 + 0.6 * position.y);
+  vWorld = w.xyz;
+  vNrm = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * normal));
+  #ifdef USE_INSTANCING_COLOR
+    vTint = instanceColor;
+  #else
+    vTint = vec3(1.0);
+  #endif
+  vH = position.y;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const FOLIAGE_FRAG = /* glsl */`
+varying vec3 vWorld, vNrm, vTint;
+varying float vH;
+#include <common>
+${COMMON}
+void main() {
+  vec3 N = normalize(vNrm);
+  // the band edges are broken by the noise: leaves in dabs instead of polygons
+  float ndl = dot(N, uSunDir) + (texture2D(uNoise, vWorld.xz * 0.83 + vWorld.y * 0.57).g - 0.5) * 0.55;
+  float lit = (0.5 * smoothstep(-0.2, -0.1, ndl) + 0.5 * smoothstep(0.28, 0.36, ndl)) * cloudShadow(vWorld);
+  float ao = mix(0.4, 1.0, smoothstep(0.0, 0.75, vH));
+  vec3 alb = vTint * (0.88 + 0.24 * texture2D(uNoise, vWorld.xz * 0.045).r);
+  vec3 col = alb * (uSunCol * lit * ao + mix(uBounceCol, uSkyCol, N.y * 0.5 + 0.5) * ao);
+  col = airPerspective(col, vWorld);
+  gl_FragColor = vec4(col, 1.0);
+  ${OUT}
+}`;
+export function foliageMaterial(U, sway = 0.02) {
+  return new THREE.ShaderMaterial({
+    name: 'cragFoliage', uniforms: { ...pick(U, [...SHARED, 'uWind']), uSway: { value: sway } },
+    vertexShader: FOLIAGE_VERT, fragmentShader: FOLIAGE_FRAG,
+  });
+}
+
+// ---- water: the sea (SHORE: shallows and foam from the shore map) and the river ---------------------
+const WATER_VERT = /* glsl */`
+varying vec3 vWorld;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const WATER_FRAG = /* glsl */`
+varying vec3 vWorld;
+uniform vec3 uSeaDeep, uSeaShallow, uFoamCol;
+uniform vec4 uSeaP, uShoreP;
+uniform sampler2D uShore;
+#include <common>
+${COMMON}
+void main() {
+  vec3 Vv = cameraPosition - vWorld;
+  float dist = length(Vv);
+  vec3 V = Vv / dist;
+  vec2 p = vWorld.xz;
+  // two scrolling ripple fields; they calm down with distance so that the far sea is a clean gradient
+  vec2 w1 = texture2D(uNoise, p * 0.019 + uTime * vec2(0.006, 0.004)).rg - 0.5;
+  vec2 w2 = texture2D(uNoise, p * 0.077 - uTime * vec2(0.011, 0.007)).ba - 0.5;
+  float amp = uSeaP.x / (1.0 + dist * 0.006);
+  vec3 N = normalize(vec3((w1.x + w2.x * 0.6) * amp, 1.0, (w1.y + w2.y * 0.6) * amp));
+  float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+  vec3 R = reflect(-V, N); R.y = abs(R.y);
+  vec3 Rs = normalize(vec3(R.x, max(R.y, 0.16), R.z));      // far water is a field of tilted facets: it mirrors the sky above the haze
+  fres = min(fres, 0.72);
+  float shallow = 0.0, foam = 0.0;
+  #ifdef SHORE
+    vec2 suv = p * uShoreP.x + 0.5;
+    float sh = texture2D(uShore, suv).r * step(abs(suv.x - 0.5), 0.5) * step(abs(suv.y - 0.5), 0.5);
+    shallow = smoothstep(0.3, uShoreP.y, sh + w1.x * 0.12) * 0.85;
+    // foam: a band hugging the rock that breathes with the swell, and a thin lapping line further out
+    float swell = 0.035 * sin(uTime * 0.7 + p.x * 0.05 + p.y * 0.03);
+    foam = smoothstep(uShoreP.y - 0.01, uShoreP.y + 0.04, sh + w2.x * 0.2 + w1.y * 0.12 + swell) * (0.55 + 0.45 * smoothstep(0.35, 0.6, texture2D(uNoise, p * 0.13 + uTime * 0.01).g));
+    foam = max(foam, 0.55 * (1.0 - smoothstep(0.0, 0.03, abs(sh + w1.x * 0.14 - (uShoreP.y - 0.2 + swell * 2.0)))) * step(0.2, sh));
+  #endif
+  vec3 body = mix(uSeaDeep, uSeaShallow, shallow) * (uSkyCol * 1.1 + uSunCol * 0.45);
+  vec3 col = mix(body, skyGradient(Rs), fres);
+  // glitter path: sparkles where the camera looks along the sun's azimuth, wider toward the viewer
+  float az = dot(normalize(-V.xz), normalize(uSunDir.xz));
+  float path = smoothstep(uSeaP.y - 0.02 / (1.0 + dist * 0.002), 1.0, az) * smoothstep(0.0, 0.2, 1.0 - V.y);
+  float sp = texture2D(uNoise, p * 0.31 + uTime * vec2(0.021, 0.013)).r * texture2D(uNoise, p * 0.23 - uTime * vec2(0.017, 0.019)).g;
+  float mipSafe = 1.0 / (1.0 + dist * 0.0015);
+  float sparkle = mix(0.18, smoothstep(uSeaP.z * 0.5, uSeaP.z * 0.5 + 0.04, sp), mipSafe);
+  col += uSunCol * uSeaP.w * path * (0.25 + 2.2 * sparkle) * cloudShadow(vWorld);
+  col = mix(col, uFoamCol * (uSunCol * 0.75 + uSkyCol * 0.9), foam * 0.92);
+  col *= mix(1.0, cloudShadow(vWorld), 0.7);
+  col = mix(col, airPerspective(col, vWorld), 0.55);          // the sea keeps its colour to the horizon: a crisp line under the haze
+  gl_FragColor = vec4(col, 1.0);
+  ${OUT}
+}`;
+export function waterMaterial(U, shore = false) {
+  return new THREE.ShaderMaterial({
+    name: shore ? 'cragSea' : 'cragRiver', defines: shore ? { SHORE: 1 } : {},
+    uniforms: pick(U, [...SHARED, 'uSeaDeep', 'uSeaShallow', 'uFoamCol', 'uSeaP', 'uShore', 'uShoreP']),
+    vertexShader: WATER_VERT, fragmentShader: WATER_FRAG,
+  });
+}
+
+// ---- light shafts: additive cards along the sun's rays ------------------------------------------------
+const SHAFT_VERT = /* glsl */`
+attribute float aSeed;
+varying vec2 vUv;
+varying vec3 vWorld, vNrm;
+varying float vSeed;
+void main() {
+  vUv = uv; vSeed = aSeed;
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xyz; vNrm = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const SHAFT_FRAG = /* glsl */`
+uniform vec3 uShaftCol;
+varying vec2 vUv;
+varying vec3 vWorld, vNrm;
+varying float vSeed;
+#include <common>
+${COMMON}
+void main() {
+  float across = sin(vUv.x * 3.14159); across *= across;
+  float along = smoothstep(0.0, 0.3, vUv.y) * (1.0 - smoothstep(0.5, 1.0, vUv.y));
+  float streak = 0.45 + 0.55 * texture2D(uNoise, vec2(vUv.x * 0.35 + vSeed, uTime * 0.003 + vSeed * 3.1)).r;
+  vec3 Vv = cameraPosition - vWorld;
+  float d = length(Vv);
+  float facing = smoothstep(0.08, 0.5, abs(dot(normalize(vNrm), Vv / d)));       // a card seen edge-on disappears
+  float a = across * along * streak * facing * smoothstep(2.0, 9.0, d);
+  gl_FragColor = vec4(uShaftCol * a, 1.0);
+  ${OUT}
+}`;
+export function shaftMaterial(U) {
+  return new THREE.ShaderMaterial({
+    name: 'cragShaft', uniforms: pick(U, [...SHARED, 'uShaftCol']), transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG,
+  });
+}
+
+// ---- motes: dust in the sun around the climber (points that wrap inside a box following uFocus) ------
+const MOTE_VERT = /* glsl */`
+attribute vec4 aSeed;
+uniform float uTime, uPx;
+uniform vec3 uFocus;
+varying float vA;
+void main() {
+  vec3 q = fract(aSeed.xyz + uTime * vec3(0.013, 0.007, 0.005) * (0.4 + aSeed.w) + 0.02 * sin(uTime * 0.31 + aSeed.w * 40.0)) - 0.5;
+  vec3 w = uFocus + q * vec3(10.0, 8.0, 7.0) + vec3(-1.5, 0.6, 2.2);
+  vec4 mv = viewMatrix * vec4(w, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = clamp(uPx * (0.012 + 0.022 * aSeed.w) / max(-mv.z, 0.1), 1.0, 12.0);
+  float edge = 1.0 - smoothstep(0.34, 0.5, max(abs(q.x), max(abs(q.y), abs(q.z))));
+  vA = edge * smoothstep(0.7, 2.6, -mv.z) * (0.45 + 0.55 * sin(uTime * (0.6 + aSeed.w) + aSeed.x * 50.0));
+}`;
+const MOTE_FRAG = /* glsl */`
+uniform vec3 uSunCol;
+varying float vA;
+#include <common>
+void main() {
+  float d = length(gl_PointCoord - 0.5);
+  gl_FragColor = vec4(uSunCol * 0.22 * max(vA, 0.0) * (1.0 - smoothstep(0.12, 0.5, d)), 1.0);
+  ${OUT}
+}`;
+export function moteMaterial(U) {
+  return new THREE.ShaderMaterial({
+    name: 'cragMotes', uniforms: pick(U, ['uTime', 'uPx', 'uFocus', 'uSunCol']), transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, vertexShader: MOTE_VERT, fragmentShader: MOTE_FRAG,
+  });
+}
+
+// ---- birds: every bird is two triangles; the flight path and the wing beat run in the vertex shader ---
+const BIRD_VERT = /* glsl */`
+attribute vec4 aPath;    // phase, radius (m), height (m), angular speed (rad / s)
+attribute vec4 aFly;     // flap rate, flap phase, tip flag, shade
+uniform float uTime;
+uniform vec3 uBirdC;
+varying float vShade;
+varying vec3 vWorld;
+void main() {
+  float a = aPath.x + uTime * aPath.w, r = aPath.y * (1.0 + 0.25 * sin(a * 1.7 + aPath.x));
+  vec3 c = uBirdC + vec3(cos(a) * r, aPath.z + 2.5 * sin(a * 2.3 + aPath.x * 3.0), sin(a) * r * 0.7);
+  float sg = sign(aPath.w);
+  vec2 fw = sg * vec2(-sin(a), cos(a) * 0.7); fw = normalize(fw);
+  float glide = smoothstep(-0.2, 0.4, sin(uTime * 0.37 + aFly.y * 2.0));                 // beats alternate with glides
+  float beat = sin(uTime * aFly.x + aFly.y) * mix(0.75, 0.12, glide) + 0.12;
+  vec3 p = vec3(position.x * cos(beat * aFly.z), abs(position.x) * sin(beat * aFly.z) + position.y, position.z);
+  vec3 w = c + vec3(fw.y, 0.0, -fw.x) * p.x + vec3(0.0, 1.0, 0.0) * p.y + vec3(fw.x, 0.0, fw.y) * p.z;
+  vWorld = w; vShade = aFly.w * (0.75 + 0.25 * aFly.z * sin(beat));
+  gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+}`;
+const BIRD_FRAG = /* glsl */`
+uniform vec3 uBirdCol;
+varying float vShade;
+varying vec3 vWorld;
+#include <common>
+${COMMON}
+void main() {
+  vec3 col = uBirdCol * vShade * (uSunCol * 0.6 + uSkyCol);
+  col = airPerspective(col, vWorld);
+  gl_FragColor = vec4(col, 1.0);
+  ${OUT}
+}`;
+export function birdMaterial(U, color, centre) {
+  return new THREE.ShaderMaterial({
+    name: 'cragBirds', uniforms: { ...pick(U, SHARED), uBirdCol: { value: new C(color) }, uBirdC: { value: centre } }, side: THREE.DoubleSide,
+    vertexShader: BIRD_VERT, fragmentShader: BIRD_FRAG,
+  });
+}
+
+// ---- chalk / dust puffs: a small pool of soft sprites driven from JS (only while one is alive) -------
+const PUFF_VERT = /* glsl */`
+attribute vec2 aLife;    // age 0..1 (>= 1: dead), size (m)
+uniform float uPx;
+varying float vA;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float k = clamp(aLife.x, 0.0, 1.0);
+  gl_PointSize = aLife.x >= 1.0 ? 0.0 : clamp(uPx * aLife.y * (0.5 + 1.6 * k) / max(-mv.z, 0.1), 1.0, 96.0);
+  vA = (1.0 - k) * (1.0 - k) * smoothstep(0.0, 0.08, k);
+}`;
+const PUFF_FRAG = /* glsl */`
+uniform vec3 uSunCol, uSkyCol, uPuffCol;
+varying float vA;
+#include <common>
+void main() {
+  float d = length(gl_PointCoord - 0.5);
+  float a = vA * 0.5 * (1.0 - smoothstep(0.15, 0.5, d));
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(uPuffCol * (uSunCol * 0.7 + uSkyCol), a);
+  ${OUT}
+}`;
+export function puffMaterial(U) {
+  return new THREE.ShaderMaterial({
+    name: 'cragPuff', uniforms: { ...pick(U, ['uPx', 'uSunCol', 'uSkyCol']), uPuffCol: { value: new C('#f2efe6') } }, transparent: true, depthWrite: false,
+    vertexShader: PUFF_VERT, fragmentShader: PUFF_FRAG,
   });
 }
 

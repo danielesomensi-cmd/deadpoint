@@ -177,6 +177,7 @@ export class RopeClimber extends Climber {
   constructor(parent, opts = {}) {
     super(parent, opts);
     this.kit = opts.kit || KIT;
+    this.gearLook = { ...GEAR_LOOK, ...(opts.gearLook || {}) }; // per figure: the belayer wears another helmet
     this.ropeSt = null;          // rope state while falling on / hanging from the rope (see fall, hangOn)
     this.onCatch = null;         // (dist): the rope comes tight; dist = metres fallen so far
     this.onBrace = null;         // (speed, posLocal): the feet meet the rock after the swing
@@ -723,9 +724,10 @@ export class RopeClimber extends Climber {
       return m;
     };
     const dyn = (m) => { m.frustumCulled = false; return m; };
-    gp.helmet = mesh(helmetGeo(kit), gm, this.head, true, true);
-    gp.harness = mesh(harnessGeo(kit), gm, parts.pelvis, false, true);
-    gp.legLoops = dyn(new THREE.InstancedMesh(legLoopGeo(kit), gm, 2)); this.root.add(gp.legLoops);
+    const GL = this.gearLook;
+    gp.helmet = mesh(helmetGeo(kit, GL.helmet), gm, this.head, true, true);
+    gp.harness = mesh(harnessGeo(kit, GL.harness), gm, parts.pelvis, false, true);
+    gp.legLoops = dyn(new THREE.InstancedMesh(legLoopGeo(kit, GL.harness), gm, 2)); this.root.add(gp.legLoops);
     const dq = quickdrawGeo(kit);
     gp.rack = dyn(new THREE.InstancedMesh(dq, gm, 14)); gp.rack.count = 0; gp.rack.castShadow = true; this.root.add(gp.rack);
     gp.held = dyn(mesh(dq, gm, this.root, false, false));
@@ -1198,7 +1200,7 @@ void main() {
     stat.poly = cum[Math.max(0, nPts - 1)]; stat.points = nPts;
     stat.err = stat.geo > 1e-6 ? Math.abs(stat.poly - stat.geo) / stat.geo : 0;
     if (climber && nPts > 1) climber.ropeDir.subVectors(pts[nPts - 2], pts[nPts - 1]).normalize();
-    if (belayer && nPts > 1) belayer.aim.copy(pts[Math.min(nPts - 1, 3)]);
+    if (belayer && nPts > 1) belayer.aim.copy(pts[1]); // a point of the drawn rope about 0.3 m up: her guide hand goes there
   }
 
   // rings of ROPE_K + 1 vertices (the seam is doubled for the weave) on parallel-transported frames;
@@ -1267,7 +1269,7 @@ void main() {
     setLen(len) { fixedLen = Number.isFinite(len) ? len : null; },
     // read the tie-in, the fall and the tension straight from a RopeClimber / the belay end from a belayer
     attach(c) { climber = c || null; },
-    attachBelayer(b) { belayer = b || null; },
+    attachBelayer(b) { if (belayer) belayer.aimed = false; belayer = b || null; if (belayer) belayer.aimed = true; },
     update,
     // where the rope runs through the draw of bolt i (wall-local): the anchor of a fall held by it
     gate(i, out = new V3()) { return out.copy(gateP[clamp(i | 0, 0, MAXB - 1)]); },
@@ -1285,4 +1287,130 @@ void main() {
       geo.dispose(); dGeo.dispose(); ropeMat.dispose(); ropeInk.dispose(); dMat.dispose(); drawInk.dispose(); wtex.dispose();
     },
   };
+}
+
+// =====================================================================
+// The belayer: a second figure (another build, outfit and helmet) standing at the base. The rope
+// runs from the belay device on her harness (`hand`: give it to rope.setEnds, or rope.attachBelayer)
+// up to the first draw; the guide hand rides on the rope above the device, the brake hand holds the
+// tail that drops into the rope pile at her feet. She watches the climber, gets pulled a step in
+// when she catches a fall (brace) and throws an arm up on a send (cheer).
+// opts: { kickTop, matTop } as for Climber (0, 0 on a crag), palette, outfit, gearLook.
+const BELAYER_PALETTE = {
+  skin: '#b97a56', skinDark: '#8a5236', hair: '#191413', hairHi: '#3a2c26', hairStrand: 'rgba(70,52,44,0.5)',
+  shirt: '#efe4c8', shirtDark: '#c9b78f', trim: '#2c6456', pants: '#5d6a45', cuff: '#444f33',
+  shoe: '#c88f3a', rand: '#2c6456', sole: '#1c1511', strap: '#efe6d2', bag: '#8a3b2e', bagRim: '#efe6d2',
+  lip: '#9a5a4a', lipFill: '#b36f5c', iris: '#3d2a1c',
+};
+const BELAYER_OUTFIT = { top: 'tee', legs: 'long', build: 'm', bust: false, tail: false, locks: false, lashes: false };
+const BELAYER_GEAR = { helmet: { shell: '#f2792b', stripe: '#f6ecd6', dark: '#2a2420' } };
+
+class BelayFigure extends RopeClimber {
+  constructor(parent, opts) {
+    super(parent, opts);
+    this.aim = new V3();        // a point of the rope a little above the device (createRope writes it)
+    this.hasAim = false;
+    this.device = new V3();     // where the rope leaves her harness
+    this.braceT = -99; this.stepIn = 0; this.base = new V3();
+  }
+  driveEffectorsStand(now, dt) {
+    const st = this.stand, E = this.E, cheer = st.action === 'celebrate';
+    st.nextChalk = now + 9;     // both hands are busy: she never chalks up
+    // hands are ours: keep the springs of the base class out of them (except the arm that cheers)
+    const keep = cheer ? ['HR'] : ['HL', 'HR'];
+    for (const k of keep) { _bA[k].copy(E[k].pos); _bV[k].copy(E[k].vel); }
+    // the catch pulls her a step toward the rock; she walks back when the rope is quiet again
+    const tb = now - this.braceT, want = tb < 2.4 ? 1 : 0;
+    if (want !== this.stepIn) { this.stepIn = want; E.FL.delay = want ? 0 : 0.16; E.FR.delay = want ? 0.12 : 0; }
+    st.mid.copy(this.base).addScaledVector(this.toWall, 0.24 * this.stepIn);
+    super.driveEffectorsStand(now, dt);
+    for (const k of keep) { E[k].pos.copy(_bA[k]); E[k].vel.copy(_bV[k]); }
+    // ... and sits her down into the harness for a moment, then lifts her on her toes
+    if (!cheer) st.hop = tb < 1.2 ? -0.15 * smoothstep(tb / 0.1) * (1 - smoothstep((tb - 0.22) / 0.4)) + 0.045 * smoothstep((tb - 0.3) / 0.2) * (1 - smoothstep((tb - 0.6) / 0.5)) : 0;
+    const D = this.device.copy(this.tie), lock = tb < 1.2 ? 1 - smoothstep((tb - 0.7) / 0.5) : 0;
+    if (!cheer) { // guide hand: on the rope above the device
+      if (this.hasAim) _t.copy(this.aim); else _t.copy(D).addScaledVector(this.wup, 0.3).addScaledVector(this.sFwd, 0.12);
+      _a.subVectors(_t, D); const l = _a.length() || 1e-6; _t.copy(D).addScaledVector(_a, clamp(l, 0.22, 0.36) / l);
+      E.HL.spring(_t, dt, 260, 24);
+    }
+    // brake hand: low beside the hip, locked down and back while she holds a fall
+    _t.copy(D).addScaledVector(this.sRight, 0.2).addScaledVector(this.wup, -0.13 - 0.1 * lock).addScaledVector(this.sFwd, -0.04 - 0.1 * lock);
+    _t.addScaledVector(this.wup, Math.sin(now * 1.3) * 0.006);
+    E.HR.spring(_t, dt, 220, 22);
+    const k = damp(12, dt);
+    this.grip.R += (1 - this.grip.R) * k;
+    if (!cheer) this.grip.L += (0.85 - this.grip.L) * k;
+  }
+}
+const _bA = { HL: new V3(), HR: new V3() }, _bV = { HL: new V3(), HR: new V3() };
+
+export function createBelayer(wall, kit = KIT, opts = {}) {
+  const fig = new BelayFigure(wall, {
+    kickTop: opts.kickTop ?? 0, matTop: opts.matTop ?? 0, kit,
+    palette: { ...BELAYER_PALETTE, ...(opts.palette || {}) }, outfit: { ...BELAYER_OUTFIT, ...(opts.outfit || {}) },
+    gearLook: { ...BELAYER_GEAR, ...(opts.gearLook || {}) },
+  });
+  fig.setGear({ shoes: null, rope: 'workhorse', draws: 0, extra: null, helmet: true });
+  fig.setShoes(null); // her own shoes (palette), not a model of the rack
+  const group = new THREE.Group();
+  group.name = 'belayer-rope';
+  wall.add(group);
+  // the tail (device -> brake hand -> pile) and the pile: plain rope colour, no weave at this size
+  const mat = kit.addRim(new THREE.MeshToonMaterial({ color: ROPE_DEFAULT.color, gradientMap: kit.RAMP }), 0.22);
+  const tail = new kit.Tube(kit.tubeRings([[0, 0.0115], [1, 0.0115]], 14, 1.2, () => 0, false, false), 6);
+  const tailMesh = new THREE.Mesh(tail.geo, mat);
+  tailMesh.frustumCulled = false; tailMesh.castShadow = true;
+  const coils = [];
+  for (let i = 0; i < 7; i++) { // a loose heap of coils lying on the ground (its local y is the world up)
+    const r = 0.2 - i * 0.017, c = new THREE.TorusGeometry(r, 0.0125, 5, 22);
+    c.rotateX(Math.PI / 2 + Math.sin(i * 2.3) * 0.16); c.rotateZ(Math.cos(i * 1.7) * 0.12);
+    c.translate(Math.sin(i * 1.9) * 0.05, 0.016 + i * 0.013, Math.cos(i * 2.9) * 0.05);
+    coils.push(c);
+  }
+  const pile = new THREE.Mesh(kit.merge(coils), mat);
+  pile.castShadow = true;
+  group.add(tailMesh, pile);
+  const pilePos = new V3(), tp = [new V3(), new V3(), new V3(), new V3()];
+  const curve = (t, out) => kit.chainCurve(tp, t, out);
+  let placed = false, angle = 0, exprT = Infinity;
+  const api = {
+    figure: fig, group,
+    set aimed(b) { fig.hasAim = !!b; }, // createRope.attachBelayer: `aim` is live
+    hand: fig.device,           // wall-local: the lower end of the rope (the belay device)
+    aim: fig.aim,
+    // feet mid-point on the ground (wall-local); she faces the rock
+    place(posLocal) {
+      fig.base.copy(posLocal); fig.stepIn = 0; fig.braceT = -99;
+      fig.frame(angle);
+      fig.placeStanding(posLocal);
+      fig.device.copy(fig.tie);
+      placed = true;
+    },
+    // lookLocal: what she watches (the climber's pelvis or head)
+    update(dt, now, angleDeg, lookLocal) {
+      if (!placed || fig.mode === 'hidden') return;
+      if (angleDeg !== angle) { // the wall frame changed under her (harness only): stand her up again
+        angle = angleDeg; fig.frame(angle); const b = fig.base.clone(); fig.now = now; api.place(b);
+      }
+      if (lookLocal) { (fig.stand.look || (fig.stand.look = new V3())).copy(lookLocal); } else fig.stand.look = null;
+      if (now > exprT) { fig.setExpr('calm'); exprT = Infinity; }
+      fig.update(dt, now, angleDeg);
+      fig.device.copy(fig.tie);
+      // tail: device -> brake hand -> over the hand, down into the pile beside her right foot
+      pilePos.copy(fig.base).addScaledVector(fig.sRight, 0.42).addScaledVector(fig.sFwd, 0.08);
+      pile.position.copy(pilePos); pile.quaternion.setFromUnitVectors(_Y, fig.wup);
+      tp[0].copy(fig.device); tp[1].copy(fig.J.hR).addScaledVector(fig.wup, -0.02);
+      tp[2].copy(tp[1]).lerp(pilePos, 0.5).addScaledVector(fig.sRight, 0.07).addScaledVector(fig.wup, -0.06);
+      tp[3].copy(pilePos).addScaledVector(fig.wup, 0.1);
+      tail.update(curve, fig.sRight);
+    },
+    // she catches a fall: a step in, down into the harness, the brake hand locked
+    brace() { fig.braceT = fig.now; fig.setExpr('effort'); exprT = fig.now + 1.4; },
+    // a send: an arm up, a hop (the brake hand stays on the rope)
+    cheer() { const st = fig.stand; st.action = 'celebrate'; st.t0 = fig.now; st.faceTarget = 0; fig.braceT = -99; fig.setExpr('happy'); exprT = fig.now + 3.2; },
+    setLook(l) { if (l && l.color) { mat.color.set(l.color); if (fig.gp) fig.gp.knotMat.color.set(l.color); } },
+    setVisible(b) { group.visible = !!b; if (b) { if (fig.mode === 'hidden' && placed) api.place(fig.base.clone()); } else fig.hide(); },
+    dispose() { wall.remove(group); wall.remove(fig.root); tail.geo.dispose(); pile.geometry.dispose(); mat.dispose(); },
+  };
+  return api;
 }

@@ -42,6 +42,9 @@ const rank = (s) => STYLES.indexOf(s);
 const BOARD = fz(makeBoard());
 const FAKE = Object.fromEntries(ROUTE_TABLE.map((r) => [r.id, fz(fakeRoute(r.id))]));
 const fakeOf = (id) => FAKE[id];
+// the Route the rack readouts are checked on: the real one when src/route.js is there (see the loader below)
+const REALS = {};
+const readOf = (id) => { if (!generateRoute) return FAKE[id]; if (!REALS[id]) { try { REALS[id] = fz(generateRoute(id)); } catch (e) { REALS[id] = FAKE[id]; } } return REALS[id]; };
 const ROW = Object.fromEntries(ROUTE_TABLE.map((r) => [r.id, fz({ ...r })]));
 const ALL_GEAR = Object.values(GEAR_SLOTS).flat().filter((id) => id !== null);
 const STARTERS = ['allround', 'workhorse', 'block'];
@@ -52,11 +55,12 @@ const allLoadouts = () => {
 };
 
 // the real generator, when the route agent's file is there and loads
-let generateRoute = null, RouteSession = null, realNote = '';
+let generateRoute = null, RouteSession = null, RT = null, realNote = '';
 try {
   const m = await import('../src/route.js');
   generateRoute = typeof m.generateRoute === 'function' ? m.generateRoute : null;
   RouteSession = typeof m.RouteSession === 'function' ? m.RouteSession : null;
+  RT = m; // the helpers the cross-checks of section 4 read (ROUTE_TUNE, waistAt, fallFrom, worstFall, routeInfo ...)
   if (!generateRoute) realNote = 'src/route.js has no generateRoute export yet';
 } catch (e) { realNote = 'src/route.js cannot be imported yet (' + String(e && e.message || e).split('\n')[0] + ')'; }
 
@@ -240,13 +244,13 @@ section('gear: sanitize and recommend');
 
 section('gear: readouts');
 {
-  const KEYS = ['weightKg', 'effortPct', 'worstFall', 'restsUsable', 'restsTotal', 'warnings', 'groundZone', 'bareBolts'];
-  for (const row of ROUTE_TABLE) for (const route of [null, fakeOf(row.id)]) {
+  const KEYS = ['weightKg', 'effortPct', 'worstFall', 'restsUsable', 'restsTotal', 'warnings', 'groundZone', 'bareBolts', 'worstGround'];
+  for (const row of ROUTE_TABLE) for (const route of [null, readOf(row.id)]) {
     const tag = `${row.id}${route ? ' (route)' : ' (row)'}`;
     const R = (lo, ctx = {}) => readouts(fz({ ...lo }), ROW[row.id], fz(ctx), route);
     const base = R(DEFAULT_LOADOUT), full = R({ ...DEFAULT_LOADOUT, draws: DRAWS_MAX });
     eq(Object.keys(base), KEYS, `${tag}: readout keys`);
-    ok(KEYS.every((k) => (k === 'warnings' ? Array.isArray(base[k]) : Number.isFinite(base[k]))), `${tag}: readout values are numbers`, base);
+    ok(KEYS.every((k) => (k === 'warnings' ? Array.isArray(base[k]) : k === 'worstGround' ? typeof base[k] === 'boolean' : Number.isFinite(base[k]))), `${tag}: readout values are numbers`, base);
     ok(Number.isInteger(base.effortPct) && Number.isInteger(base.restsUsable) && Number.isInteger(base.restsTotal) && Number.isInteger(base.bareBolts), `${tag}: whole numbers where the UI wants them`, base);
     near(base.weightKg * 10, Math.round(base.weightKg * 10), `${tag}: weight to 0.1 kg`, 1e-9); near(base.worstFall * 10, Math.round(base.worstFall * 10), `${tag}: fall to 0.1 m`, 1e-9);
     eq(base.warnings, loadoutMods(DEFAULT_LOADOUT, ROW[row.id]).warnings, `${tag}: same warnings as Mods`);
@@ -269,13 +273,16 @@ section('gear: readouts');
     ok(R({ ...DEFAULT_LOADOUT, rope: 'feather' }).effortPct <= base.effortPct, `${tag}: the thin rope never costs more effort`);
     // falls: a longer, stretchier rope falls further; a bare bolt is a whipper
     const fullF = R({ ...DEFAULT_LOADOUT, draws: DRAWS_MAX, rope: 'feather' });
-    ok(fullF.worstFall > full.worstFall, `${tag}: 10% stretch falls further than 6% (${fullF.worstFall} vs ${full.worstFall} m)`);
-    ok(full.worstFall >= 2 && full.worstFall <= 9, `${tag}: worst fall with every bolt clipped is a real fall, not a whipper to the ground`, full.worstFall);
+    // (a fall that reaches the ground counts for its height, whatever the rope)
+    ok(full.worstGround || fullF.worstGround ? fullF.worstFall >= full.worstFall : fullF.worstFall > full.worstFall, `${tag}: 10% stretch falls further than 6% (${fullF.worstFall} vs ${full.worstFall} m)`);
+    ok(full.worstFall >= 2 && full.worstFall <= 9.5 && full.worstFall <= 0.65 * row.length, `${tag}: worst fall with every bolt clipped is a real fall, far from the length of the route`, full.worstFall);
     ok(full.worstFall <= row.length && R({ ...DEFAULT_LOADOUT, draws: DRAWS_MIN }).worstFall <= row.length, `${tag}: nobody falls further than the route is long`);
     if (row.bolts > DRAWS_MIN) {
       const short = R({ ...DEFAULT_LOADOUT, draws: row.bolts - 1 });
-      ok(short.worstFall >= full.worstFall + 1.5, `${tag}: one bare bolt makes the worst fall clearly longer (${full.worstFall} -> ${short.worstFall} m)`);
-      ok(short.worstFall >= 5, `${tag}: one bare bolt is a whipper`, short.worstFall);
+      ok(short.worstFall >= full.worstFall + 0.7, `${tag}: one bare bolt makes the worst fall clearly longer (${full.worstFall} -> ${short.worstFall} m)`);
+      ok(short.worstFall >= 6, `${tag}: one bare bolt is a whipper`, short.worstFall);
+      const two = R({ ...DEFAULT_LOADOUT, draws: Math.max(DRAWS_MIN, row.bolts - 2) });
+      if (row.bolts - 2 >= DRAWS_MIN) ok(two.worstFall >= short.worstFall + 2.5, `${tag}: a second bare bolt is far worse (${short.worstFall} -> ${two.worstFall} m)`);
     }
     // the ground-fall zone and the stick clip
     ok(base.groundZone >= 2 && base.groundZone <= 3.6, `${tag}: first hanger at 2-3.6 m`, base.groundZone);
@@ -290,12 +297,12 @@ section('gear: readouts');
   }
   // the estimate from the row and the reading from a route agree on what kind of fall it is
   for (const row of ROUTE_TABLE) {
-    const a = readouts({ ...DEFAULT_LOADOUT, draws: DRAWS_MAX }, ROW[row.id]).worstFall, b = readouts({ ...DEFAULT_LOADOUT, draws: DRAWS_MAX }, ROW[row.id], {}, fakeOf(row.id)).worstFall;
+    const a = readouts({ ...DEFAULT_LOADOUT, draws: DRAWS_MAX }, ROW[row.id]).worstFall, b = readouts({ ...DEFAULT_LOADOUT, draws: DRAWS_MAX }, ROW[row.id], {}, readOf(row.id)).worstFall;
     ok(Math.abs(a - b) <= 2, `${row.id}: row estimate (${a} m) and route reading (${b} m) of the worst fall are within 2 m`);
   }
   for (const junk of [undefined, null, {}, { bolts: 'x' }, []]) ok(noThrow(() => readouts(DEFAULT_LOADOUT, ROW.miele, {}, junk), 'readouts(junk route)'), 'a junk Route falls back to the row estimate');
   ok(noThrow(() => readouts(), 'readouts()'), 'readouts() with nothing still answers');
-  if (VERBOSE) for (const row of ROUTE_TABLE) console.log('   ', row.id.padEnd(15), 'default', JSON.stringify(readouts(DEFAULT_LOADOUT, row, {}, fakeOf(row.id))), '\n   ', ''.padEnd(15), 'recommended', JSON.stringify(readouts(recommend(row, new Set(ALL_GEAR)), row, {}, fakeOf(row.id))));
+  if (VERBOSE) for (const row of ROUTE_TABLE) console.log('   ', row.id.padEnd(15), 'default', JSON.stringify(readouts(DEFAULT_LOADOUT, row, {}, readOf(row.id))), '\n   ', ''.padEnd(15), 'recommended', JSON.stringify(readouts(recommend(row, new Set(ALL_GEAR)), row, {}, readOf(row.id))));
 }
 
 // =====================================================================================
@@ -421,7 +428,8 @@ section('meta: saves');
   eq([wild.routes.dorico.best, wild.routes.dorico.tops, wild.routes.dorico.goes, wild.routes.dorico.high], ['redpoint', 1, 1, 24], 'a style stamp without a top: the top is restored');
   eq(Object.keys(wild.routes), ['prima-luce', 'fico-secco', 'dorico'], 'records that are not objects are dropped, the rest in route-table order');
   eq(wild.loadout, { shoes: 'talons', rope: 'workhorse', draws: 14, chalk: 'fine', extra: 'stickclip' === 'x' ? null : wild.loadout.extra }, 'loadout: locked rope dropped, draws clamped');
-  eq([wild.loadout.extra, derive(wild, TODAY).gear.has('brush')], [null, false], 'a locked extra is dropped');
+  eq([wild.loadout.extra, derive(wild, TODAY).gear.has('brush')], ['brush', true], 'an extra that the record has earned (replica sends) is kept');
+  eq(migrate({ ...clone(wild), routes: {}, loadout: { ...wild.loadout, extra: 'brush' } }).loadout.extra, null, 'a locked extra is dropped');
   eq([wild.seen, wild.lastVenue, wild.lastCrag], [{ ground: false }, 'board', 'sirena'], 'seen / lastVenue repaired; lastCrag kept because the board best opened it');
   eq(migrate(fz({ v: 1, lastCrag: 'sirena' })).lastCrag, 'lumera', 'a locked lastCrag falls back to Val Lumera');
   eq(migrate(fz({ v: 1, lastCrag: 'atlantis', lastVenue: 'crag' })).lastVenue, 'crag', 'lastVenue crag is kept');
@@ -614,8 +622,8 @@ section('meta: unlock rules');
   eq(derive(board(E, [1, 1], 'today'), 'today').warm, false, 'a junk day key never warms up');
   // route ctx for gear.js
   const ctxSave = applyReplicaSend(play(w2, visit('miele', { cruxFalls: [2] })), 'miele', 2).save;
-  eq(routeCtx(fz(ctxSave), 'miele', TODAY), { power: 0, endurance: 0, warm: true, beta: { 2: 1 } }, 'routeCtx: fitness of today + the beta of that route');
-  eq(routeCtx(ctxSave, 'dorico', TOMORROW), { power: 0, endurance: 0, warm: false, beta: {} }, 'routeCtx: another route, another day');
+  eq(routeCtx(fz(ctxSave), 'miele', TODAY), { power: 1, endurance: 0, warm: true, beta: { 2: 1 } }, 'routeCtx: fitness of today (the replica send, 6c+, is a point of Power) + the beta of that route');
+  eq(routeCtx(ctxSave, 'dorico', TOMORROW), { power: 1, endurance: 0, warm: false, beta: {} }, 'routeCtx: another route, another day');
   near(loadoutMods(DEFAULT_LOADOUT, ROW.miele, routeCtx(ctxSave, 'miele', TODAY)).betaWin[2], 1.05, 'routeCtx feeds loadoutMods');
   eq([firstEver(E, 'miele'), firstEver(ctxSave, 'miele'), firstEver(ctxSave, 'dorico'), firstEver(null, 'x')], [true, false, true, true], 'firstEver: until a go on that route is saved');
 }
@@ -641,7 +649,8 @@ section('meta: route visits');
   eq([kinds(w.news, 'tick'), kinds(w.news, 'route'), kinds(w.news, 'gear')], [[], ['dorico'], ['talons']], 'worked: no tick, but the next route opens (and Miele gives the Talons)');
   const rp = V(w.save, top('miele', 'redpoint'));
   eq([rp.save.routes.miele.best, rp.save.routes.miele.tops], ['redpoint', 2], 'a later clean go is a REDPOINT');
-  eq(rp.news, [{ kind: 'tick', id: 'miele', style: 'redpoint' }, { kind: 'gear', id: 'fine' }], 'redpoint: a tick, and the first tick gives the fine chalk');
+  eq([rp.save.fit.meters >= RULES.featherM, w.save.fit.meters < RULES.featherM], [true, true], 'that go also takes her past 60 m on rock');
+  eq(rp.news, [{ kind: 'tick', id: 'miele', style: 'redpoint' }, { kind: 'gear', id: 'feather' }, { kind: 'gear', id: 'fine' }], 'redpoint: a tick, then gear in rack order (the thin rope at 60 m, the fine chalk for the first tick)');
   const again = V(rp.save, top('miele', 'redpoint'));
   eq([again.save.routes.miele.best, again.news], ['redpoint', []], 'the same style again is no news');
   const down = V(rp.save, top('miele', 'worked', { falls: 3 }));
@@ -673,7 +682,7 @@ section('meta: route visits');
   // routes in the save keep the table order whatever order they were climbed in
   eq(Object.keys(V(V(V(E, visit('dorico')).save, visit('prima-luce')).save, visit('miele')).save.routes), ['prima-luce', 'miele', 'dorico'], 'route records are kept in route-table order');
   // projects: with the Route a top lists every crux, without it only what she fell in or trained
-  const topOnly = V(E, top('dorico', 'onsight', { firstEver: true }), undefined);
+  const topOnly = applyRouteVisit(fz(E), top('dorico', 'onsight', { firstEver: true }), TODAY); // no Route source
   eq([derive(topOnly.save, TODAY).projects, kinds(topOnly.news, 'project')], [[], []], 'without a Route source a clean top lists no project');
   const cruxes = FAKE.dorico.secs.map((s, i) => (s.crux ? i : -1)).filter((i) => i >= 0);
   eq(derive(topOnly.save, TODAY, fakeOf).projects, cruxes.map((sec) => ({ routeId: 'dorico', sec, pips: 0, grade: Math.min(MAX_G, FAKE.dorico.secs[sec].g + 1) })), 'with the Route: every crux of a topped route, one grade step up');
@@ -692,7 +701,7 @@ section('meta: replica sends');
   for (let i = 0; i < 5; i++) { const r = applyReplicaSend(fz(s), 'dorico', 4, undefined, fakeOf); s = r.save; pips.push(s.routes.dorico.beta[4]); sends.push(s.routes.dorico.replicaSends[4]); news.push(r.news); validSave(s, `replica send ${i + 1}`); }
   eq(pips, [1, 2, 3, 3, 3], 'beta pips: one per send, 3 at most');
   eq(sends, [1, 2, 3, 4, 5], 'replica sends keep counting');
-  eq(news, [[{ kind: 'pip', id: 'dorico', sec: 4, pips: 1 }, { kind: 'gear', id: 'talons' }], [{ kind: 'pip', id: 'dorico', sec: 4, pips: 2 }, { kind: 'gear', id: 'brush' }], [{ kind: 'pip', id: 'dorico', sec: 4, pips: 3 }], [], []], 'news: a pip per send up to 3; the replica (7a+) counts as a board grade (Talons); the brush at 2 sends');
+  eq(news, [[{ kind: 'pip', id: 'dorico', sec: 4, pips: 1 }, { kind: 'crag', id: 'sirena' }, { kind: 'gear', id: 'talons' }, { kind: 'gear', id: 'kneepad' }], [{ kind: 'pip', id: 'dorico', sec: 4, pips: 2 }, { kind: 'gear', id: 'brush' }], [{ kind: 'pip', id: 'dorico', sec: 4, pips: 3 }], [], []], 'news: a pip per send up to 3; the replica (7a+) is a board send of that grade (a board best of 6c+: Punta Sirena, Talons, kneepad); the brush at 2 sends');
   eq(derive(s, TODAY, fakeOf).projects, [{ routeId: 'dorico', sec: 4, pips: 3, grade: 7 }], 'the project shows its pips');
   eq([s.fit.boardGrades, s.fit.boardSends, s.fit.warmSends, derive(s, TODAY).power], [[7], 0, 0, 1], 'a replica send counts for Power; boardSends / warm-up are left to applyBoardSession (no double count)');
   eq(applyReplicaSend(fell, 'dorico', 4, 9).save.fit.boardGrades, [9], 'the grade of the problem actually sent can be passed in');
@@ -912,7 +921,9 @@ function replicaChecks(label, routeOf, strict) {
       const info = replicaSearch(BOARD, route, sec);
       const target = signature(route.holds, route.moves.slice(S.i0, S.i1 + 1).filter((m) => !m.auto)), got = signature(BOARD, p.moves);
       near(sigDistance(target, got), info.dist, `${tag}: replicaSearch reports the distance of the winner`, 1e-12);
-      eq([info.grade, info.seed, info.sec, info.tried], [p.grade, p.seed, sec, REPLICA.seeds], `${tag}: replicaSearch agrees with the replica`);
+      // (info.seed is the seed to ASK generateProblem for; the problem's own `seed` is the one the generator settled on)
+      eq([info.grade, info.sec, info.tried], [p.grade, sec, REPLICA.seeds], `${tag}: replicaSearch agrees with the replica`);
+      eq(generateProblem(BOARD, info.grade, info.seed), ref, `${tag}: generateProblem(board, grade, seed) of replicaSearch is the replica`);
       const ctl = [];
       for (let k = 0; k < 240; k++) ctl.push(sigDistance(target, signature(BOARD, generateProblem(BOARD, p.grade, 1000003 + k * 7907).moves)));
       ctl.sort((a, b) => a - b);
@@ -981,6 +992,47 @@ if (!generateRoute) {
       ok(full.worstFall >= 2 && full.worstFall <= 9, `${tag}: worst fall with every bolt clipped (${full.worstFall} m)`);
       ok(Math.abs(full.worstFall - est.worstFall) <= 2.5, `${tag}: the row estimate (${est.worstFall} m) is near the real reading (${full.worstFall} m)`);
       ok(full.groundZone >= 2 && full.groundZone <= 3.6, `${tag}: first hanger at ${full.groundZone} m`);
+      // the same reading through the rules' own helpers (route.js waistAt / fallFrom / worstFall): the
+      // waist model, the fall formula, the first-clip model and the clip stances gear.js assumes
+      if (RT && typeof RT.fallFrom === 'function' && typeof RT.waistAt === 'function' && typeof RT.worstFall === 'function' && RT.ROUTE_TUNE) {
+        const n = r.moves.length, r1 = (v) => Math.round(v * 10) / 10;
+        const pass = (m, k) => { // a go that hangs k draws, lowest bolts first, each at its last stance, rope in hand
+          let worst = { dist: 0, ground: false }, last = m.preclip ? 0 : -1, used = m.preclip ? 1 : 0, next = last + 1;
+          const see = (f) => { if (f.dist > worst.dist) worst = f; };
+          for (let st = 0; st <= n; st++) {
+            for (; next < r.bolts.length; next++) {
+              const b = r.bolts[next];
+              if (st < (b.auto ? b.resume : b.clipLast)) break;
+              if (used >= k) continue;
+              if (!b.auto && last >= 0) see(RT.fallFrom(r, st, last, m, true));
+              last = next; used++;
+            }
+            if (last >= 0 && !(RT.isLinkStance ? RT.isLinkStance(r, st) : r.moves[st] && r.moves[st].auto)) see(RT.fallFrom(r, st, last, m, false));
+          }
+          return worst;
+        };
+        for (const lo of [{ ...DEFAULT_LOADOUT, draws: DRAWS_MAX }, { ...DEFAULT_LOADOUT, draws: DRAWS_MAX, rope: 'feather' }, { ...DEFAULT_LOADOUT, draws: Math.max(DRAWS_MIN, row.bolts - 1) }, { ...DEFAULT_LOADOUT, draws: DRAWS_MIN, rope: 'feather' }, { ...DEFAULT_LOADOUT, draws: DRAWS_MAX, extra: 'stickclip' }]) {
+          const m = loadoutMods(lo, ROW[row.id]), got = readouts(lo, ROW[row.id], {}, r), what = `${lo.rope}, ${lo.draws} draws${lo.extra ? ', ' + lo.extra : ''}`;
+          let ref = null;
+          for (let k = Math.min(lo.draws, r.bolts.length); k >= 1; k--) { const f = pass(m, k); if (!ref || f.dist < ref.dist) ref = f; }
+          eq([got.worstFall, got.worstGround], [r1(ref.dist), ref.ground], `${tag}: worst fall = the longest route.js fallFrom() of a go that clips late (${what})`);
+          // route.js worstFall() is the same go without the rope in her hand (and it also counts link stances)
+          const w = RT.worstFall(r, m);
+          ok(Math.abs(got.worstFall - w.dist) <= RT.ROUTE_TUNE.clipSlack + 0.6, `${tag}: within the clip slack of route.js worstFall() (${got.worstFall} vs ${w.dist.toFixed(1)} m; ${what})`);
+        }
+        // first clip: until bolt 1 is clipped every fall is a ground fall (groundZone = its hanger);
+        // with the stick clip none of those stances can reach the ground
+        eq(full.groundZone, r1(r.bolts[0].y), `${tag}: the ground-fall zone ends at the first hanger`);
+        const low = []; for (let st = 0; st <= r.bolts[0].clipLast; st++) low.push(st);
+        ok(low.every((st) => RT.fallFrom(r, st, -1, NEUTRAL_MODS).ground), `${tag}: before the first clip every fall ends on the ground`);
+        ok(low.every((st) => !RT.fallFrom(r, st, 0, NEUTRAL_MODS).ground && !RT.fallFrom(r, st, 0, { ...NEUTRAL_MODS, stretch: GEAR.feather.stretch }).ground), `${tag}: with bolt 1 pre-clipped none of them does`);
+        ok(RT.waistAt(r, 0) < r.bolts[0].y && RT.waistAt(r, r.bolts[0].clipLast) <= r.bolts[0].y + 0.61, `${tag}: she clips bolt 1 with the hanger at or above her waist`);
+      }
+      // the crux a replica is built from: a timed section (no auto move), 4-7 moves, not the first metres
+      for (const S of r.secs.filter((x) => x.crux)) {
+        const mv = r.moves.slice(S.i0, S.i1 + 1);
+        ok(!S.link && mv.every((m) => !m.auto && r.secs[m.sec] === S) && mv.length >= 4 && mv.length <= 7 && S.g <= row.grade && S.g >= row.grade - 1, `${tag}: crux section shape (timed, ${mv.length} moves, grade ${GRADES[S.g].f})`, S);
+      }
       let prev = Infinity;
       for (let d = DRAWS_MIN; d <= DRAWS_MAX; d++) { const w = readouts({ ...DEFAULT_LOADOUT, draws: d }, ROW[row.id], {}, r).worstFall; ok(w <= prev + 1e-9, `${tag}: worst fall never grows with more draws (${d}: ${w} m)`); prev = w; }
       const kb = r.secs.filter((s) => s.rest && s.rest.kind === 'kneebar').length;

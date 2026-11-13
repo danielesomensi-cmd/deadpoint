@@ -11,7 +11,10 @@ export const ROUTE_TUNE = {
   // economy of a 12-28 move pitch (GDD §2.1): the board numbers would empty the bar by move 9
   drainK: 0.55,          // x TUNE.drainBase(angle): hang / flight / feet / match / clip drain
   costK: 0.8,            // x move cost
-  fatigue: 0.07,         // max-energy loss per energy spent on moves (board: TUNE.fatigue 0.22)
+  // The pump clock: max energy sinks with the work done (board: TUNE.fatigue 0.22). It is what makes
+  // hangdogging run out: a fall gives back 70% of a bar that keeps shrinking, so a climber a grade
+  // short of the route stalls between two bolts instead of being carried to the anchor by the rope.
+  fatigue: 0.3,
   win: 1,                // x every timing window on rock
   // links: easy ground she climbs on her own. No input, no drain, a token cost that never pumps her out.
   linkT: 0.38,           // flight time of an auto move
@@ -32,6 +35,7 @@ export const ROUTE_TUNE = {
   slack: 0.6,            // m of slack in the system
   ropeBase: 1.5,         // m of rope between the belayer and the foot of the route
   groundClear: 1,        // a fall that ends with the waist below this height (m) ends on the ground
+  minFall: 0.3,          // a fall held from above (stick clip, a bolt overhead) is never shorter: she sags onto the rope
   whip: 6,               // a rope fall this long is a whipper
   hungEnergy: 0.7,       // on the rope: energy back to this share of max
   catchBase: 3, catchPerM: 0.5, // max-energy loss of a held fall: (base + perM x dist) x mods.catchK
@@ -55,43 +59,48 @@ const RT = ROUTE_TUNE;
 //   rest: what the link AFTER this sequence ends on ('jug' | 'ledge' | 'kneebar'); the last one has none;
 //   budget: override of ROUTE_TUNE.restBudget for that rest (a poor jug); dyno / cut: how many of the
 //   moves are dynos / cut feet. mix / cruxMix: hold-type weights of normal / crux sequences.
+//   pump: how much this pitch takes out of her for its grade and angle (x move cost and x hang drain).
+//   The board laws of angle and grade were fitted on 6-10 move problems; a 12 m slab and a 31 m roof
+//   need their own scale, and this is the number per route the simulator fits to its bands.
+//   win: x every timing window on this route (default 1). Where the fit needs the two players around
+//   the grade further apart (precise rock: < 1) or closer (pumpy, forgiving rock: > 1).
 // Links (auto moves) are not listed: the generator fits them between the sequences so that the last
 // timed move lands on the anchor jug, 0.25 m under the chains.
 export const ROUTES = {
   // Val Lumera — limestone: buckets, flakes, edges, pockets, crimps
   'prima-luce': {
-    seed: 12011, wander: 0.3,
+    seed: 12011, pump: 1.3, wander: 0.3,
     mix: { jug: 0.6, edge: 0.4 }, cruxMix: { jug: 0.35, edge: 0.55, pinch: 0.1 },
     seqs: [{ moves: 4, g: 0, rest: 'ledge' }, { moves: 4, g: 1, crux: true, rest: 'jug' }, { moves: 4, g: 0 }],
   },
   'fico-secco': {
-    seed: 16023, wander: 0.4,
+    seed: 16023, pump: 2.0, wander: 0.4,
     mix: { jug: 0.25, edge: 0.6, crimp: 0.1, pinch: 0.05 }, cruxMix: { edge: 0.55, crimp: 0.3, sloper: 0.1, jug: 0.05 },
     seqs: [{ moves: 5, g: 1, rest: 'ledge' }, { moves: 6, g: 3, crux: true, rest: 'jug' }, { moves: 5, g: 2 }],
   },
   miele: {
-    seed: 20031, wander: 0.45,
+    seed: 20031, pump: 2.12, wander: 0.45,
     mix: { jug: 0.14, edge: 0.44, crimp: 0.3, pinch: 0.06, sloper: 0.06 }, cruxMix: { crimp: 0.55, edge: 0.3, sloper: 0.15 },
     seqs: [{ moves: 5, g: 2, rest: 'jug' }, { moves: 5, g: 4, crux: true, rest: 'ledge' }, { moves: 5, g: 3, rest: 'jug' }, { moves: 5, g: 2 }],
   },
   dorico: {
-    seed: 24047, wander: 0.5,
+    seed: 24047, pump: 1.13, wander: 0.5,
     mix: { jug: 0.08, edge: 0.42, crimp: 0.3, sloper: 0.12, pinch: 0.08 }, cruxMix: { crimp: 0.5, sloper: 0.2, edge: 0.3 },
     seqs: [{ moves: 6, g: 4, rest: 'ledge' }, { moves: 6, g: 5, rest: 'jug' }, { moves: 6, g: 5, rest: 'jug', budget: 14 }, { moves: 6, g: 6, crux: true, dyno: 1 }],
   },
   // Punta Sirena — tufa: pinches down the columns, kneebars, feet that cut
   risacca: {
-    seed: 18059, wander: 0.4,
+    seed: 18059, pump: 1.4, win: 1.1, wander: 0.4,
     mix: { pinch: 0.45, jug: 0.2, edge: 0.2, sloper: 0.1, crimp: 0.05 }, cruxMix: { pinch: 0.5, sloper: 0.25, crimp: 0.15, edge: 0.1 },
     seqs: [{ moves: 6, g: 3, rest: 'kneebar' }, { moves: 6, g: 5, crux: true, rest: 'jug', dyno: 1, cut: 1 }, { moves: 6, g: 4, cut: 1 }],
   },
   'canne-d-organo': {
-    seed: 24061, wander: 0.45,
+    seed: 24061, pump: 1.22, win: 1.2, wander: 0.45,
     mix: { pinch: 0.45, edge: 0.2, sloper: 0.15, jug: 0.1, crimp: 0.1 }, cruxMix: { pinch: 0.45, sloper: 0.3, crimp: 0.25 },
     seqs: [{ moves: 6, g: 5, rest: 'kneebar', cut: 1 }, { moves: 6, g: 6, rest: 'jug', cut: 1 }, { moves: 6, g: 7, crux: true, rest: 'kneebar', dyno: 1, cut: 2 }, { moves: 6, g: 6, cut: 1 }],
   },
   tramontana: {
-    seed: 31073, wander: 0.5,
+    seed: 31073, pump: 0.82, win: 0.8, wander: 0.5,
     mix: { pinch: 0.4, edge: 0.2, sloper: 0.18, crimp: 0.14, jug: 0.08 }, cruxMix: { pinch: 0.4, sloper: 0.3, crimp: 0.3 },
     seqs: [{ moves: 6, g: 7, rest: 'jug', cut: 1 }, { moves: 6, g: 8, rest: 'kneebar', cut: 1 }, { moves: 6, g: 8, rest: 'jug', dyno: 1, cut: 2 },
       { moves: 5, g: 9, crux: true, rest: 'jug', dyno: 2, cut: 2 }, { moves: 5, g: 8, cut: 1 }],
@@ -120,6 +129,7 @@ const GEN = {
   resumeUp: 0.6,                 // back on from a stance with both hands below bolt.y + resumeUp
   bolt1: [2.4, 3.2], spacing: [1.6, 3.6], lastBolt: [1.5, 3.4], // first bolt, bolt to bolt, last bolt below the chains
   hangerOff: [0.42, 0.38, 0.45, 0.34, 0.3, 0.26], hangerClear: 0.17, // hanger beside the line, clear of every hold
+  stretchMax: 0.1,               // the stretchiest rope of the rack: bolts are placed so that it too keeps her off the ground
 };
 const r4 = (v) => Math.round(v * 1e4) / 1e4; // coordinates are stored rounded: the same route on every JS engine
 
@@ -131,7 +141,7 @@ const r4 = (v) => Math.round(v * 1e4) / 1e4; // coordinates are stored rounded: 
 export function ropeFall(h, boltY, stretch, clipping = false) {
   const over = h - boltY;
   let d = 2 * Math.max(0, over) + RT.slack + stretch * (Math.max(0, h) + RT.ropeBase) + (clipping ? RT.clipSlack : 0);
-  if (over <= 0) return { dist: Math.min(d, Math.max(0, h - RT.groundClear)), ground: false };
+  if (over <= 0) return { dist: Math.max(RT.minFall, Math.min(d, h - RT.groundClear)), ground: false };
   return h - d < RT.groundClear ? { dist: Math.max(0, h), ground: true } : { dist: d, ground: false };
 }
 const dist = (a, b) => Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
@@ -315,6 +325,7 @@ function tryRoute(row, rec, seed) {
   const fin = holds[moves[moves.length - 1].to];
   return {
     kind: 'route', id: row.id, crag: row.crag, name: row.name, grade: row.grade, angle: row.angle, length: row.length, seed,
+    pump: rec.pump ?? 1, win: rec.win ?? 1,
     holds, start, moves, stances, roles, bolts, anchor: { x: fin.x, y: row.length }, secs,
     maxD: Math.max(...moves.map((m) => m.d)),
   };
@@ -400,8 +411,11 @@ function placeBolts(row, moves, hands, holds, rnd) {
   const N = C.length, INF = 1e9;
   const ideal = (len - 2.3 - 2.9) / Math.max(1, n - 1);
   // would a fall from any stance between the two clips reach the ground, with only the lower bolt clipped?
+  // (on the stretchiest rope, and also with the rope in her hand from any stance she may clip b from;
+  // nobody falls inside a link, so its stances do not count)
   const decks = (a, b) => {
-    for (let s = a.at + 1; s <= b.at; s++) if (ropeFall(waist[s] - 0.05, a.y, NEUTRAL_MODS.stretch).ground) return true;
+    for (let s = a.at + 1; s <= b.at; s++) if (!moves[s].auto && ropeFall(waist[s] - 0.05, a.y, GEN.stretchMax).ground) return true;
+    if (!b.auto) for (let s = b.f; s <= b.l; s++) if (ropeFall(waist[s] - 0.05, a.y, GEN.stretchMax, true).ground) return true;
     return false;
   };
   const cost = [], back = [];
@@ -488,15 +502,17 @@ export function fallFrom(route, stanceIdx, lastClip, mods = NEUTRAL_MODS, clippi
   return ropeFall(h, route.bolts[lastClip].y, mods.stretch ?? NEUTRAL_MODS.stretch, clipping);
 }
 // The longest fall a rack allows on a route, for the rack readout: every bolt she has a draw for is
-// clipped from its last stance (the lowest bolts first), the others are run out.
+// clipped from its last stance (the lowest bolts first), the others are run out. Measured at the
+// stances (a hand on each hold), before the clip of that stance, without the rope in her hand.
 export function worstFall(route, mods = NEUTRAL_MODS) {
   const B = route.bolts, draws = mods.draws ?? NEUTRAL_MODS.draws;
   let worst = { dist: 0, ground: false, stance: 0 }, last = mods.preclip ? 0 : -1, used = mods.preclip ? 1 : 0;
   for (let s = 0; s < route.moves.length; s++) {
+    // nobody falls inside a link, and the cruise clips its bolts at their resume stance
     const f = fallFrom(route, s, last, mods);
-    if (last >= 0 && f.dist > worst.dist) worst = { ...f, stance: s };
+    if (last >= 0 && !route.moves[s].auto && f.dist > worst.dist) worst = { ...f, stance: s };
     for (let b = last + 1; b < B.length; b++) {
-      if (B[b].clipLast !== s) continue;
+      if ((B[b].auto ? B[b].resume : B[b].clipLast) !== s) continue;
       if (used < draws) { last = b; used++; }
     }
   }
@@ -661,7 +677,7 @@ export class RouteAttempt extends Attempt {
     if (this.allez > 0) mult *= TUNE.allezWin;
     if (this.brushLeft > 0) mult *= RT.brushWin;
     mult *= this.M.betaWin[this.secIdx] || 1; // beta pips of this section
-    const k = gp.win * HOLD_TYPES[typeKey].win * pump * mult * RT.win;
+    const k = gp.win * HOLD_TYPES[typeKey].win * pump * mult * RT.win * (this.P.win || 1);
     return { perfect: TUNE.win.perfect * k, good: TUNE.win.good * k, ok: TUNE.win.ok * k };
   }
   flightTime(mv) {
@@ -677,10 +693,10 @@ export class RouteAttempt extends Attempt {
     let c = (TUNE.costBase + TUNE.costPerM * mv.d) * TUNE.costAngle(this.angle) * this.type(mv.to).cost * TUNE.timingMult[q];
     if (mv.dyno) c *= TUNE.dynoCost;
     if (this.combo >= TUNE.flowCombo) c *= TUNE.flowCost;
-    return c * (1 + TUNE.gradeCost * this.P.secs[mv.sec].g) * RT.costK * this.M.costK * (1 + this.M.drawCost * this.drawsLeft);
+    return c * (1 + TUNE.gradeCost * this.P.secs[mv.sec].g) * RT.costK * (this.P.pump || 1) * this.M.costK * (1 + this.M.drawCost * this.drawsLeft);
   }
   drainBase() {
-    return TUNE.drainBase(this.angle) * gradeParams(this.secG).drain * RT.drainK * this.M.drainK * (1 + this.M.dragPerM * this.ropeOut);
+    return TUNE.drainBase(this.angle) * gradeParams(this.secG).drain * RT.drainK * (this.P.pump || 1) * this.M.drainK * (1 + this.M.dragPerM * this.ropeOut);
   }
   energyRate() {
     const st = this.state;

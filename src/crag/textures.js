@@ -140,12 +140,12 @@ export function makeDecalAtlas(size = 512) {
     g.lineCap = 'round';
     for (let k = 0; k < 5; k++) {
       const x = 32 + k * 9 + (rnd() - 0.5) * 5;
-      g.strokeStyle = `rgba(255,255,255,${0.28 + rnd() * 0.3})`; g.lineWidth = 3 + rnd() * 2.5;
-      g.beginPath(); g.moveTo(x, 44); g.lineTo(x + (rnd() - 0.5) * 6, 66 + rnd() * 16); g.stroke();
+      g.strokeStyle = `rgba(255,255,255,${0.1 + rnd() * 0.14})`; g.lineWidth = 3 + rnd() * 2.5;
+      g.beginPath(); g.moveTo(x, 44); g.lineTo(x + (rnd() - 0.5) * 6, 58 + rnd() * 12); g.stroke();
     }
     for (let k = 0; k < 26; k++) { g.fillStyle = `rgba(255,255,255,${0.2 + rnd() * 0.5})`; g.beginPath(); g.arc(50 + (rnd() - 0.5) * 78, 50 + (rnd() - 0.5) * 74, 0.6 + rnd() * 1.5, 0, 7); g.fill(); }
   });
-  cell(ATLAS.pad, () => { for (let k = 0; k < 30; k++) blob(50 + (rnd() - 0.5) * 52, 50 + (rnd() - 0.5) * 44, 10 + rnd() * 16, 0.18 + rnd() * 0.22, 0.5); });
+  cell(ATLAS.pad, () => { for (let k = 0; k < 34; k++) blob(50 + (rnd() - 0.5) * 52, 50 + (rnd() - 0.5) * 44, 10 + rnd() * 16, 0.18 + rnd() * 0.22, 0.5); for (let k = 0; k < 10; k++) blob(50 + (rnd() - 0.5) * 30, 50 + (rnd() - 0.5) * 22, 12 + rnd() * 8, 0.6, 0.7); });
   // tick mark: one confident chalk line (drawn pointing up; the instance rotates it at the hold)
   cell(ATLAS.tick, () => {
     g.lineCap = 'round'; g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = 9;

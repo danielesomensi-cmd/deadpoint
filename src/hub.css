@@ -39,9 +39,9 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 .hub[data-screen="crag"] .hub-scrim { opacity: 1;
   background: linear-gradient(to top, rgba(11,13,18,.95) 0%, rgba(11,13,18,.86) 34%, rgba(11,13,18,.5) 56%, rgba(11,13,18,0) 74%); }
 .hub[data-screen="rack"] .hub-scrim { opacity: 1;
-  background: linear-gradient(to top, rgba(11,13,18,.97) 0%, rgba(11,13,18,.93) 60%, rgba(11,13,18,.7) 82%, rgba(11,13,18,.25) 100%); }
+  background: linear-gradient(to top, rgba(11,13,18,.97) 0%, rgba(11,13,18,.93) 60%, rgba(11,13,18,.8) 82%, rgba(11,13,18,.55) 100%); }
 .hub[data-screen="result"] .hub-scrim { opacity: 1;
-  background: linear-gradient(to top, rgba(11,13,18,.96) 0%, rgba(11,13,18,.88) 46%, rgba(11,13,18,.45) 70%, rgba(11,13,18,0) 88%); }
+  background: linear-gradient(to top, rgba(11,13,18,.96) 0%, rgba(11,13,18,.9) 50%, rgba(11,13,18,.66) 78%, rgba(11,13,18,.42) 100%); }
 
 /* ---------- screens: a column anchored bottom-left, like the title ---------- */
 .hub-screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: flex-start;
@@ -52,9 +52,9 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 @keyframes hubIn { from { opacity: 0; transform: translateY(6px); } }
 
 /* ---------- dock: BOARD | CRAG, thumb height, above the home indicator ---------- */
-.hub-dock { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 8px; justify-items: start;
+.hub-dock { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start;
   padding: 0 calc(var(--hub-gut) + var(--hub-sr)) calc(var(--hub-sb) + 10px) calc(var(--hub-gut) + var(--hub-sl)); }
-.hub-dock > * { width: 100%; max-width: 460px; pointer-events: auto; }
+.hub-dock > * { width: 100%; min-width: 0; max-width: 460px; pointer-events: auto; }
 .hub-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; height: var(--hub-tabs-h); padding: 4px; border-radius: 12px;
   background: var(--panel-solid); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.4); }
 .hub-tab { position: relative; display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; padding: 0 8px; border: 0; border-radius: 8px;
@@ -167,7 +167,7 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 .hub .hub-seg button.is-locked small { color: rgba(239,233,220,.62); }
 .hub .hub-seg button.is-rec::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--sun); }
 .hub-slot.is-block .seg-label { color: var(--pump); }
-.hub-step { display: grid; grid-template-columns: 46px minmax(0, 1fr) 46px; gap: 4px; }
+.hub-step { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; }
 .hub-step button { min-height: 50px; padding: 0; display: grid; place-items: center; align-content: center; gap: 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-solid); color: var(--chalk); }
 .hub-step button svg { width: 20px; height: 20px; }
 .hub-step button.is-off { color: rgba(239,233,220,.28); }
@@ -175,7 +175,8 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 .hub-step-val small { font-size: 11.5px; font-weight: 600; line-height: 1.1; color: var(--chalk-dim); white-space: nowrap; }
 .hub-step-val.is-short b { color: var(--warn); }
 
-.hub-inspect { min-height: 66px; padding: 9px 12px 8px; display: grid; gap: 3px; align-content: start; border-radius: 8px; background: rgba(239,233,220,.06); border: 1px solid var(--line);
+/* sticky: on a short phone the slots scroll under it, so what you just touched is always explained */
+.hub-inspect { position: sticky; bottom: 0; z-index: 1; min-height: 66px; padding: 9px 12px 8px; display: grid; gap: 3px; align-content: start; border-radius: 8px; background: #1a1d24; border: 1px solid var(--line);
   font-size: 14px; font-weight: 500; line-height: 1.3; }
 .hub-inspect p { margin: 0; }
 .hub-ins-t { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
@@ -208,24 +209,24 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 
 /* what the other half of the game gave her: Power comes from the board (cyan), Endurance from the metres (sun) */
 .hub-fit { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
-.hub-fit button { min-width: 0; min-height: 44px; padding: 6px 10px 6px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--chalk-dim); text-align: left; }
+.hub-fit button { min-width: 0; min-height: 44px; padding: 6px 9px 6px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--chalk-dim); text-align: left; }
 .hub-warm { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
 .hub-warm.is-on { color: var(--sun); border-color: rgba(255,207,154,.45); }
 .hub-warm.is-on svg { fill: currentColor; }
 .hub-meter { display: grid; gap: 5px; align-content: center; }
-.hub-meter .k { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; line-height: 1; }
+.hub-meter .k { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; line-height: 1; }
 .hub-meter .k b { font-size: 13px; letter-spacing: 0; color: var(--chalk); font-variant-numeric: tabular-nums; }
 .hub-bar { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
 .hub-bar i { height: 5px; border-radius: 1px; background: rgba(239,233,220,.16); }
 .hub-fit .hub-meter:nth-of-type(2) .hub-bar i.on { background: var(--led-hand); }
 .hub-fit .hub-meter:nth-of-type(3) .hub-bar i.on { background: var(--sun); }
 
-.hub-actions { display: grid; grid-template-columns: 54px minmax(0, 1fr) minmax(0, 1.15fr); gap: 8px; }
+.hub-actions { display: grid; grid-template-columns: 54px auto minmax(0, 1fr); gap: 8px; }
 .hub .btn { min-height: 54px; }
 .hub-actions .btn { min-width: 0; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; line-height: 1; }
 .hub-btn-back svg { width: 24px; height: 24px; }
-.hub-btn-rec { font-size: 18px; letter-spacing: .05em; }
-.hub-btn-rec span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub .hub-btn-rec { padding: 0 12px; font-size: 17px; letter-spacing: .04em; }
+.hub-btn-rec span { white-space: nowrap; }
 .hub-btn-rec svg { display: none; }
 .hub-btn-rec[aria-pressed="true"] { border-color: rgba(255,207,154,.6); color: var(--sun); }
 .hub-btn-rec[aria-pressed="true"] svg { display: block; }
@@ -263,9 +264,10 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 .hub-news .is-redpoint svg { color: var(--rp); }
 .hub-res-actions { display: grid; gap: 8px; position: sticky; bottom: 0; padding-top: 4px; }
 .hub-btn-train { justify-items: center; border-color: rgba(42,212,224,.55); }
-.hub .hub-btn-train { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; column-gap: 8px; row-gap: 4px; padding: 10px 12px 9px; }
+.hub .hub-btn-train { display: grid; justify-items: center; row-gap: 4px; padding: 10px 12px 9px; }
+.hub-btn-train-l { display: inline-flex; align-items: center; gap: 8px; }
 .hub-btn-train svg { width: 20px; height: 20px; color: var(--led-hand); }
-.hub-btn-train small { grid-column: 1 / -1; text-align: center; line-height: 1.25; text-wrap: balance; }
+.hub-btn-train small { text-align: center; line-height: 1.25; text-wrap: balance; }
 
 .hub .is-nope { animation: hubNope .28s ease-out; }
 @keyframes hubNope { 25% { transform: translateX(-4px); } 60% { transform: translateX(3px); } }
@@ -356,6 +358,15 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
 .rhud-pill.hit { animation: rhudHit .12s ease-out; }
 @keyframes rhudPill { from { opacity: 0; transform: translateY(6px); } }
 
+/* on a phone the game's hint (centred, two lines, just above the buttons) would run into her tag
+   during the first metres, which is when it says "tap CLIP": the rail stands on top of it */
+@media (max-width: 480px) {
+  .rhud-rail { bottom: calc(var(--ctl-bottom, calc(env(safe-area-inset-bottom, 0px) + 18px)) + var(--btn-main, 104px) + 10px + 86px); }
+  /* same for LOWER / BRUSH: clear of the hint and the next-hold chip, and a thumb's stretch away
+     from SHAKE, which gets mashed at the very rests where BRUSH shows up */
+  .rhud-pill { bottom: calc(var(--ctl-bottom, calc(env(safe-area-inset-bottom, 0px) + 18px)) + var(--btn-main, 104px) + 10px + 86px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hub *, .hub *::before, .hub *::after, .rhud *, .rhud *::before, .rhud *::after { animation: none !important; transition: none !important; }
 }
@@ -365,8 +376,10 @@ html[data-embed="1"] .hub, html[data-embed="1"] .rhud { --hub-st: 0px; --hub-sb:
    Nothing of #title is edited: it gets bottom padding the height of the dock, and when it would
    no longer fit (hub.js measures it) its fine print goes, one level at a time, before its logo.
    ====================================================================================== */
-html[data-hub="board"] #title { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px + 54px + 12px); }
-html[data-hub="board"][data-hub-projects] #title { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px + 54px + 8px + 52px + 12px); }
+html[data-hub] { --hub-host-sb: var(--hub-safe-bottom, env(safe-area-inset-bottom, 0px)); }
+html[data-embed="1"][data-hub] { --hub-host-sb: 0px; }
+html[data-hub="board"] #title { padding-bottom: calc(var(--hub-host-sb) + 10px + 54px + 12px); }
+html[data-hub="board"][data-hub-projects] #title { padding-bottom: calc(var(--hub-host-sb) + 10px + 54px + 8px + 52px + 12px); }
 html[data-hub="board"][data-hub-fit~="1"] #title .how small { display: none; }
 html[data-hub="board"][data-hub-fit~="2"] #title .legend { display: none; }
 html[data-hub="board"][data-hub-fit~="3"] #title .lede { display: none; }

@@ -112,7 +112,7 @@ function fakeDerive() {
 }
 function derive(s) {
   if (REAL.meta && typeof REAL.meta.derive === 'function') {
-    try { const d = REAL.meta.derive(s, DAY); if (d && d.routes) return d; } catch (e) { console.warn('[hub harness] meta.derive threw, using the fixture: ' + e.message); }
+    try { const d = REAL.meta.derive(s, DAY, REAL.route ? routeOf : undefined); if (d && d.routes) return d; } catch (e) { console.warn('[hub harness] meta.derive threw, using the fixture: ' + e.message); }
   }
   return fakeDerive();
 }
@@ -371,7 +371,11 @@ function showHud(o = {}) {
 // ======================================================================================
 function audit() {
   const out = [], W = window.innerWidth, H = window.innerHeight, cs = getComputedStyle(document.querySelector('.hub'));
-  const safeT = parseFloat(cs.getPropertyValue('--hub-safe-top')) || 0, safeB = parseFloat(cs.getPropertyValue('--hub-safe-bottom')) || 0;
+  // the insets the hub itself honours (zero under ?embed=1, whatever the device says)
+  const px = (v) => { const p = document.createElement('i'); p.style.cssText = 'position:fixed;height:' + v; document.querySelector('.hub').appendChild(p); const h = p.getBoundingClientRect().height; p.remove(); return h; };
+  const wasHidden = document.querySelector('.hub').hidden; document.querySelector('.hub').hidden = false;
+  const safeT = px('var(--hub-st)'), safeB = px('var(--hub-sb)');
+  document.querySelector('.hub').hidden = wasHidden;
   const shown = (e) => { if (e.closest('[hidden]')) return false; const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const label = (e) => `<${e.tagName.toLowerCase()}.${String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className).split(' ').join('.')}> "${(e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 36)}"`;
   if (document.documentElement.scrollWidth > W + 0.5) out.push(`page is wider than the viewport (${document.documentElement.scrollWidth} > ${W})`);
@@ -392,7 +396,7 @@ function audit() {
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       if (hit && hit !== b && !b.contains(hit)) out.push(`covered by ${label(hit)}: ${label(b)}`);
     }
-    if (b.scrollWidth > b.clientWidth + 1) out.push(`content wider than its button (${b.scrollWidth} > ${b.clientWidth}): ${label(b)}`);
+    if (b.scrollWidth > b.clientWidth + 1 && !b.classList.contains('rhud-clip')) out.push(`content wider than its button (${b.scrollWidth} > ${b.clientWidth}): ${label(b)}`);
   }
   for (const e of document.querySelectorAll('.hub *, .rhud *')) {
     if (!shown(e) || e.children.length > 3) continue;
@@ -431,6 +435,8 @@ function go(o = {}) {
   if (o.safe !== undefined) {
     const s = document.documentElement.style;
     if (o.safe) { s.setProperty('--hub-safe-top', '59px'); s.setProperty('--hub-safe-bottom', '34px'); } else { s.removeProperty('--hub-safe-top'); s.removeProperty('--hub-safe-bottom'); }
+    // the game's own controls read env() (style.css --ctl-bottom): fake that too, except embedded, where an iframe has no insets
+    if (o.safe && P.get('embed') !== '1') s.setProperty('--ctl-bottom', 'calc(34px + 18px)'); else s.removeProperty('--ctl-bottom');
   }
   if (o.screen === 'hud') showHud(o); else showHub(o);
   return new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(state()))));

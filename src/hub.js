@@ -23,6 +23,7 @@ const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls)
 const STARTER = new Set([DEFAULT_LOADOUT.shoes, DEFAULT_LOADOUT.rope, DEFAULT_LOADOUT.chalk]);
 const SLOT_ORDER = ['shoes', 'rope', 'draws', 'chalk', 'extra'];
 const G_POWER = 3, G_SIRENA = 5, G_TALONS = 5; // grade indices the copy quotes (6a+, 6c+): GDD §3-§5
+const WHIP = 6;                                 // metres: a rope fall this long is a whipper (GDD §2, ROUTE_TUNE.whip)
 
 // ---------- icons (stroke = currentColor, same hand as the SHAKE and main-button glyphs) ----------
 const I = {
@@ -335,7 +336,10 @@ export function mountHub(root, api) {
     const kg = Number(R.weightKg) || 0, eff = Math.round(Number(R.effortPct) || 0), worst = Number(R.worstFall) || 0;
     set('weight', t('rkKg', fmt1(kg)), t('rkEffort', eff), eff > 0 ? '' : 'is-good');
     const gz = Number(R.groundZone), pre = lo.extra === 'stickclip';
-    set('worst', t('hubMeters', fmt1(worst)), worst >= 6 ? t('rkWorstSub').whipper : pre ? t('rkWorstSub').pre : gz > 0 ? t('rkWorstSub').ground(fmt1(gz)) : '', worst >= 6 ? 'is-bad' : '');
+    // the word says what the fall is (6 m and more: a whipper); the red says this rack made it longer
+    // than the route asks for (most routes have a whipper in them even with a draw on every bolt)
+    const base = Number(readouts({ ...lo, draws: DRAWS_MAX }, row.id).worstFall) || 0;
+    set('worst', t('hubMeters', fmt1(worst)), worst >= WHIP ? t('rkWorstSub').whipper : pre ? t('rkWorstSub').pre : gz > 0 ? t('rkWorstSub').ground(fmt1(gz)) : '', worst > base + 0.05 ? 'is-bad' : '');
     const ru = R.restsUsable | 0, rt = R.restsTotal | 0;
     set('rests', `${ru}/${rt}`, rt === 0 ? t('rkRestsSub').none : ru < rt ? t('rkRestsSub').pad : t('rkRestsSub').all, ru < rt ? 'is-warn' : '');
     // warnings: the rope gate blocks the go, the others are choices
@@ -420,15 +424,15 @@ export function mountHub(root, api) {
     h += '<div class="stats">'
       + `<div class="stat"><div class="k">${t('rsMetres')}</div><div class="v">${fmt0(Number(r.meters) || 0)}</div><small>${t('rsGoes', Math.max(1, r.goes | 0))}</small></div>`
       + `<div class="stat"><div class="k">${t('rsClips')}</div><div class="v">${clips}<span>/${row.bolts}</span></div><small>${skipped > 0 ? t('rsSkipped', skipped) : '&nbsp;'}</small></div>`
-      + `<div class="stat${big >= 6 ? ' is-bad' : ''}"><div class="k">${t('rsFall')}</div><div class="v">${big > 0 ? t('hubMeters', fmt1(big)) : '—'}</div>`
-      + `<small>${big >= 6 ? t('rsWhipper') : falls + ground === 0 ? t('rsNoFall') : ground > 0 && falls === 0 ? t('rsGround', ground) : t('rsFalls', falls)}</small></div></div>`
+      + `<div class="stat${big >= WHIP ? ' is-bad' : ''}"><div class="k">${t('rsFall')}</div><div class="v">${big > 0 ? t('hubMeters', fmt1(big)) : '—'}</div>`
+      + `<small>${big >= WHIP ? t('rsWhipper') : falls + ground === 0 ? t('rsNoFall') : ground > 0 && falls === 0 ? t('rsGround', ground) : t('rsFalls', falls)}</small></div></div>`
       + `<div class="meta hub-res-score">${t('rsPoints', '<b>' + fmt0(Number(r.score) || 0) + '</b>')}</div>`;
     const news = res && Array.isArray(res.news) ? res.news : [];
     if (news.length) h += `<ul class="hub-news">${news.map(newsHtml).filter(Boolean).join('')}</ul>`;
     h += '<div class="hub-res-actions">'
       + `<button type="button" class="btn" data-act="again">${t('rsGoAgain')}</button>`;
     canTrain.forEach((sec, i) => {
-      h += `<button type="button" class="btn ghost daily hub-btn-train" data-act="train" data-sec="${sec}">${I.board}<span>${canTrain.length > 1 ? t('rsTrainN', i + 1) : t('rsTrain')}</span>`
+      h += `<button type="button" class="btn ghost daily hub-btn-train" data-act="train" data-sec="${sec}"><span class="hub-btn-train-l">${I.board}<span>${canTrain.length > 1 ? t('rsTrainN', i + 1) : t('rsTrain')}</span></span>`
         + (i === 0 ? `<small>${t('rsTrainSub')}</small>` : '') + '</button>';
     });
     h += `<button type="button" class="btn ghost" data-act="topo">${t('rsTopo')}</button></div></div>`;
@@ -645,7 +649,7 @@ export function createRouteHud(root) {
       boltEls.push(b); boltY.push(ys[i]); boltCode.push(0);
     }
     topEl.textContent = t('hubMeters', Math.round(len));
-    cPos = cRope = cLand = cSpan = cH = cDraws = -2; cFallCls = cFallTxt = cClip = cAria = '';
+    cPos = cRope = cLand = cSpan = cH = cDraws = -2; cFallCls = cFallTxt = cClip = cAria = null;
   }
 
   function update(s) {

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Deadpoint · crag harness</title>
+<!-- DEV ONLY (never built into dist/): src/crag.js on a fake world (renderer + camera + composer built
+     the way src/world.js does it) with the frozen climber posed on the route.
+     ?crag=lumera|sirena  ?route=<id>  ?tier=high|mid|low  ?cam=game|vista|fly|close|anchor|side
+     ?stance=<index or 0..1 fraction>  ?k=<flyover 0..1>  ?t=<seconds>  ?climber=0  ?beta=1 (tick marks)
+     ?next=0 (no breathing hold)  ?anim=1 (keep animating)  ?yaw= ?dist= ?dy= ?thirds= (game camera)  ?hud=0 -->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 6px; top: 6px; font: 600 11px/1.35 ui-monospace, monospace; color: #fff; background: rgba(0,0,0,.55); padding: 4px 7px; border-radius: 6px; white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script type="module" src="./crag.js"></script>
+</body>
+</html>
