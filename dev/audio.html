@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>Deadpoint · audio harness</title>
+<!-- DEV ONLY (never built into dist/): the listening page for src/audio.js + src/audio-outdoor.js.
+     Pick a venue, let the bot climb a route (it calls the Sound exactly as the game will), or fire every
+     cue by hand. Open it on the phone too: `npx vite --host --port 5184`, then /dev/audio.html.
+     ?venue=lumera|sirena|hub|gym  ?route=<id>  ?tier=high|mid|low  ?seed=<n>  ?auto=1 (start climbing at once) -->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 12px 12px 40px; background: #0b0d12; color: #e8ecf2; font: 500 14px/1.35 system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+  h1 { font-size: 17px; margin: 0 0 2px; } h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; opacity: .6; margin: 16px 0 6px; }
+  p { margin: 0 0 8px; opacity: .7; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button, select { font: inherit; color: inherit; background: #1a1f2a; border: 1px solid #323a4a; border-radius: 8px; padding: 9px 11px; min-height: 40px; }
+  button:active { background: #2a3142; } button.on { background: #2ad4e0; border-color: #2ad4e0; color: #012; }
+  button.big { background: #f4f4f4; color: #111; border-color: #fff; font-weight: 700; }
+  label { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 240px; flex: 1; }
+  label span { width: 92px; opacity: .75; } label b { width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { flex: 1; min-width: 100px; }
+  #meter { height: 12px; background: #151a23; border-radius: 6px; overflow: hidden; position: relative; margin-top: 6px; }
+  #meter i { position: absolute; left: 0; top: 0; bottom: 0; background: #2ad4e0; } #meter em { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; }
+  pre { margin: 6px 0 0; font: 500 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; opacity: .85; }
+  #log { max-height: 150px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Deadpoint · audio harness</h1>
+<p>Everything here is synthesized. Listen on the phone speaker, then on headphones.</p>
+<div class="row">
+  <button class="big" id="start">Start audio</button>
+  <button id="mute">Mute</button>
+  <select id="tier"><option>high</option><option selected>mid</option><option>low</option></select>
+</div>
+<div id="meter"><i></i><em></em></div>
+<pre id="stat">audio not started</pre>
+
+<h2>Venue</h2>
+<div class="row" id="venues"></div>
+<div class="row" style="margin-top:6px"><span style="opacity:.6;font-size:12px">hub: topped at</span><button id="layL">Val Lumera</button><button id="layS">Punta Sirena</button></div>
+
+<h2>Bot climb</h2>
+<div class="row">
+  <select id="route"></select>
+  <button class="big" id="climb">Climb the route</button>
+  <button id="stop">Stop</button>
+  <button id="fallNext">Fall on the next move</button>
+</div>
+<pre id="tune"></pre>
+
+<h2>State (what the game sends every HUD tick)</h2>
+<div class="row">
+  <label><span>height</span><input type="range" id="height" min="0" max="1" step="0.01" value="0.2"><b></b></label>
+  <label><span>run-out (m)</span><input type="range" id="runout" min="0" max="5" step="0.1" value="0"><b></b></label>
+  <label><span>pump</span><input type="range" id="pump" min="0" max="1" step="0.01" value="0"><b></b></label>
+</div>
+<div class="row" style="margin-top:6px">
+  <button id="level">Session on</button><button id="crux">Crux</button><button id="cruise">Cruising</button><button id="rest">Resting</button><button id="hang">Hanging</button>
+</div>
+
+<h2>Timed moves</h2>
+<div class="row" id="moves"></div>
+<h2>Rope</h2>
+<div class="row" id="rope"></div>
+<h2>Rack and the rest</h2>
+<div class="row" id="misc"></div>
+<pre id="log"></pre>
+<script type="module" src="./audio.js"></script>
+</body>
+</html>

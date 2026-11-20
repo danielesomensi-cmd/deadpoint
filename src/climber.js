@@ -27,7 +27,14 @@ const COLORS = {
   shirt: '#d8343c', shirtDark: '#a8222c', trim: '#fff6ee', pants: '#25272f', cuff: '#d8343c',
   shoe: '#1c1d22', rand: '#d8343c', sole: '#0f1013', strap: '#f4f1ea', bag: '#22304f', bagRim: '#f4f1ea',
   belt: '#15161a', outline: '#1a110c',
+  // painted details (face, hair strands): palette keys so a second figure can change them too
+  lip: '#b8475a', lipFill: '#d9667a', iris: '#6b3a22', hairStrand: 'rgba(120,72,44,0.55)', hairShade: 'rgba(18,8,4,0.5)',
 };
+// Outfit switches for a second figure (the belayer of src/rope.js): `new Climber(parent, { palette, outfit })`.
+// palette overrides COLORS key by key; these defaults are the climber herself and change nothing.
+//   top 'tank' | 'tee' (crew neck + short sleeves) · legs 'capri' | 'long' · build 'f' | 'm' (torso and hip profile)
+//   bust, tail (ponytail), locks (strands framing the face), lashes (lashes + lipstick)
+const OUTFIT = { top: 'tank', legs: 'capri', build: 'f', bust: true, tail: true, locks: true, lashes: true };
 
 // ---------- geometry helpers ----------
 function limbGeo(r0, r1, len, seg = 14) {
@@ -225,16 +232,18 @@ function chainCurve(pts, t, out) {
 // Racerback climbing tank on the chest lathe: u = 0 is the middle of the back, v follows the lathe
 // knots (yToV). Covers down to the waistband, bare shoulder blades (they read from behind), a
 // rounded scoop neck in front, white trim along every cut.
-function drawTank(yToV) {
+// `tee` (second figure): a crew neck instead, everything below it is shirt (sleeves are on the arm tubes).
+function drawTank(yToV, C = COLORS, tee = false) {
   const W = 256, c = document.createElement('canvas');
   c.width = c.height = W;
   const g = c.getContext('2d');
   const img = g.createImageData(W, W), D = img.data;
   const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-  const SH = hex(COLORS.shirt), SD = hex(COLORS.shirtDark), SK = hex(COLORS.skin), TR = hex(COLORS.trim);
+  const SH = hex(C.shirt), SD = hex(C.shirtDark), SK = hex(C.skin), TR = hex(C.trim);
   const vBand = yToV(-0.03);
   // top cut: v above which it is skin, as a function of the angular distance d from the back middle
   const cut = (d) => {
+    if (tee) return yToV(0.348 - 0.02 * smoothstep((d - 0.28) / 0.2)); // crew neck, a little lower in front
     if (d < 0.035) return 2; // racerback strap up to the neck
     if (d < 0.2) return yToV(0.205 + 0.13 * (1 - smoothstep((d - 0.035) / 0.12))); // shoulder blades bare
     if (d < 0.3) return yToV(0.205); // arm holes
@@ -261,7 +270,7 @@ function drawTank(yToV) {
           if (skin[yy * W + ((x + dx + W) % W)]) { near = true; break; }
         }
         if (near) col = TR;
-        else if (d < 0.007) col = SD; // racerback seam
+        else if (d < 0.007 && !tee) col = SD; // racerback seam
       }
       const o = (y * W + x) * 4;
       D[o] = col[0]; D[o + 1] = col[1]; D[o + 2] = col[2]; D[o + 3] = 255;
@@ -274,15 +283,15 @@ function drawTank(yToV) {
   return t;
 }
 // hair: strands converging on the tie (sphere cap UVs: u around, v from the crown)
-function drawHair() {
+function drawHair(C = COLORS) {
   const W = 128, c = document.createElement('canvas');
   c.width = c.height = W;
   const g = c.getContext('2d');
-  g.fillStyle = COLORS.hair; g.fillRect(0, 0, W, W);
+  g.fillStyle = C.hair; g.fillRect(0, 0, W, W);
   const rnd = (i) => (Math.sin(i * 91.7) * 43758.5) % 1;
   for (let i = 0; i < 26; i++) {
     const x = (i / 26) * W + Math.abs(rnd(i)) * 4;
-    g.strokeStyle = i % 3 ? 'rgba(120,72,44,0.55)' : 'rgba(18,8,4,0.5)';
+    g.strokeStyle = i % 3 ? C.hairStrand : C.hairShade;
     g.lineWidth = 1.2 + Math.abs(rnd(i + 7)) * 1.5;
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (rnd(i + 3)) * 6, W); g.stroke();
   }
@@ -306,9 +315,16 @@ function baked(geo, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1] } = {}) {
 }
 const merge = (list) => mergeGeometries(list, false);
 
+// Building blocks shared with src/rope.js (gear on the body, the rope, the belayer): the same toon
+// ramp, rim, outline and tube code, so whatever hangs on the climber is shaded exactly like her.
+export const KIT = {
+  Tube, tubeRings, ik, RAMP, addRim, makeOutline, baked, merge, limbGeo, latheGeo,
+  jointCurve, chainCurve, orthoNormal, quatFromBasis, outlineMat, COLORS,
+};
+
 // ---------- face textures ----------
 const FACE_W = 256;
-function drawFace(expr) {
+function drawFace(expr, C = COLORS, lashesOn = true) {
   const c = document.createElement('canvas');
   c.width = c.height = FACE_W;
   const g = c.getContext('2d');
@@ -324,6 +340,7 @@ function drawFace(expr) {
   g.lineCap = 'round'; g.lineJoin = 'round';
   // lashes flick out on the outer corner (sg: -1 left eye, +1 right eye)
   const lashes = (x, y, sg, r) => {
+    if (!lashesOn) return;
     g.strokeStyle = ink; g.lineWidth = 3.6;
     for (const [a, l] of [[-0.35, 9], [-0.05, 11], [0.25, 9]]) {
       const ax = x + sg * r * Math.cos(a), ay = y - r * 0.9 * Math.sin(a + 0.55);
@@ -333,16 +350,16 @@ function drawFace(expr) {
   const eyeOpen = (x, ry = 23, look = 0) => {
     const sg = x < cx ? -1 : 1;
     g.fillStyle = ink; g.beginPath(); g.ellipse(x, ey, 16, ry, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#6b3a22'; g.beginPath(); g.ellipse(x + look, ey + ry * 0.3, 10, ry * 0.45, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = C.iris; g.beginPath(); g.ellipse(x + look, ey + ry * 0.3, 10, ry * 0.45, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = ink; g.beginPath(); g.ellipse(x + look, ey + ry * 0.12, 6, ry * 0.42, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x + 5 + look, ey - ry * 0.38, 5.8, 0, Math.PI * 2); g.fill();
     g.beginPath(); g.arc(x - 4 + look, ey + ry * 0.32, 2.6, 0, Math.PI * 2); g.fill();
     g.strokeStyle = ink; g.lineWidth = 6.5; g.beginPath(); g.ellipse(x, ey + 2, 17.5, ry + 1, 0, Math.PI * 1.08, Math.PI * 1.92); g.stroke();
     lashes(x, ey + 2, sg, 17.5);
   };
-  const lip = '#b8475a';
+  const lip = C.lip;
   const lips = (w = 13) => { // small closed smile, lipstick pink
-    g.fillStyle = '#d9667a'; g.beginPath(); g.ellipse(cx, 163, w * 0.75, 5, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = C.lipFill; g.beginPath(); g.ellipse(cx, 163, w * 0.75, 5, 0, 0, Math.PI * 2); g.fill();
     g.strokeStyle = lip; g.lineWidth = 4; g.beginPath(); g.arc(cx, 152, w, Math.PI * 0.25, Math.PI * 0.75); g.stroke();
   };
   const arc = (x, y, r, a0, a1, w = 6) => { g.strokeStyle = ink; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, a0, a1); g.stroke(); };
@@ -363,7 +380,7 @@ function drawFace(expr) {
       break;
     case 'focus':
       eyeOpen(cx - ex, 18, 1); eyeOpen(cx + ex, 18, 1); brows(-6, -2);
-      g.fillStyle = '#d9667a'; g.beginPath(); g.ellipse(cx, 166, 9, 4.5, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = C.lipFill; g.beginPath(); g.ellipse(cx, 166, 9, 4.5, 0, 0, Math.PI * 2); g.fill();
       line([[cx - 9, 164], [cx + 9, 164]], 3.5);
       break;
     case 'effort':
@@ -443,6 +460,8 @@ export class Climber {
   constructor(parent, opts = {}) {
     this.KICK_TOP = opts.kickTop ?? 0.78;
     this.MAT_TOP = opts.matTop ?? 0.32;
+    this.colors = opts.palette ? { ...COLORS, ...opts.palette } : COLORS;
+    this.outfit = opts.outfit ? { ...OUTFIT, ...opts.outfit } : OUTFIT;
     this.root = new THREE.Group();
     this.root.visible = false;
     parent.add(this.root);
@@ -487,21 +506,25 @@ export class Climber {
 
   // ------------------------------------------------------------ model
   build() {
+    const C = this.colors, O = this.outfit;
     const M = (color, rim = 0.3) => addRim(new THREE.MeshToonMaterial({ color, gradientMap: RAMP }), rim);
     // chest lathe: narrow waist, ribcage, shoulders (radius, height above the waist joint)
-    const CH = [[0.02, -0.04], [0.104, -0.035], [0.1, 0.0], [0.104, 0.06], [0.128, 0.13], [0.154, 0.2], [0.172, 0.26], [0.162, 0.31], [0.124, 0.343], [0.076, 0.363], [0.02, 0.371]];
-    const CH_D = 0.66;
+    const male = O.build === 'm'; // second figure: straighter waist, narrower hips
+    const CH = male
+      ? [[0.02, -0.04], [0.116, -0.035], [0.114, 0.0], [0.118, 0.06], [0.136, 0.13], [0.158, 0.2], [0.176, 0.26], [0.166, 0.31], [0.126, 0.343], [0.076, 0.363], [0.02, 0.371]]
+      : [[0.02, -0.04], [0.104, -0.035], [0.1, 0.0], [0.104, 0.06], [0.128, 0.13], [0.154, 0.2], [0.172, 0.26], [0.162, 0.31], [0.124, 0.343], [0.076, 0.363], [0.02, 0.371]];
+    const CH_D = male ? 0.7 : 0.66;
     const yToV = (y) => { // lathe v (one step per knot) at height y
       for (let k = 1; k < CH.length; k++) if (y <= CH[k][1]) return (k - 1 + clamp((y - CH[k - 1][1]) / (CH[k][1] - CH[k - 1][1]), 0, 1)) / (CH.length - 1);
       return 1;
     };
-    const tank = addRim(new THREE.MeshToonMaterial({ map: drawTank(yToV), gradientMap: RAMP }), 0.3);
-    const hairM = addRim(new THREE.MeshToonMaterial({ map: drawHair(), gradientMap: RAMP }), 0.3);
+    const tank = addRim(new THREE.MeshToonMaterial({ map: drawTank(yToV, C, O.top === 'tee'), gradientMap: RAMP }), 0.3);
+    const hairM = addRim(new THREE.MeshToonMaterial({ map: drawHair(C), gradientMap: RAMP }), 0.3);
     const mat = this.mat = {
-      skin: M(COLORS.skin, 0.32), hair: hairM, tie: M(COLORS.tie, 0.25), shirt: tank,
-      pants: M(COLORS.pants, 0.2), cuff: M(COLORS.cuff, 0.3), shoe: M(COLORS.shoe, 0.34),
-      rand: M(COLORS.rand, 0.3), sole: M(COLORS.sole, 0.1), strap: M(COLORS.strap, 0.2),
-      bag: M(COLORS.bag, 0.34), bagRim: M(COLORS.bagRim, 0.2), belt: M(COLORS.belt, 0.2),
+      skin: M(C.skin, 0.32), hair: hairM, tie: M(C.tie, 0.25), shirt: tank,
+      pants: M(C.pants, 0.2), cuff: M(C.cuff, 0.3), shoe: M(C.shoe, 0.34),
+      rand: M(C.rand, 0.3), sole: M(C.sole, 0.1), strap: M(C.strap, 0.2),
+      bag: M(C.bag, 0.34), bagRim: M(C.bagRim, 0.2), belt: M(C.belt, 0.2),
     };
     const parts = this.parts = {};
     const add = (name, geo, m, { outline = outlineMat, shadow = true, parent = this.root } = {}) => {
@@ -533,10 +556,12 @@ export class Climber {
       for (let i = 0; i < P.count; i++) { const y = P.getY(i) / 0.056; P.setZ(i, P.getZ(i) * (1 - 0.5 * Math.max(0, y) ** 1.5)); }
       cupGeo.computeVertexNormals(); }
     const bust = [-1, 1].map((s) => projectUV(baked(cupGeo, { p: [s * 0.052, 0.212, -0.07], r: [0.1, s * 0.32, 0], s: [1, 0.92, 0.8] })));
-    add('chest', merge([chestGeo, ...blades, ...bust]), mat.shirt);
+    add('chest', merge([chestGeo, ...blades, ...(O.bust ? bust : [])]), mat.shirt);
     // tights: hips, glutes, waistband
-    const pelvisGeo = latheGeo([[0.02, -0.125], [0.09, -0.115], [0.135, -0.07], [0.152, 0.0], [0.146, 0.07], [0.128, 0.14], [0.114, 0.185], [0.02, 0.19]], 0.76);
-    const glutes = [-1, 1].map((s) => baked(new THREE.SphereGeometry(0.077, 18, 14), { p: [s * 0.06, -0.045, 0.056], s: [1, 1.05, 0.84] }));
+    const pelvisGeo = male
+      ? latheGeo([[0.02, -0.125], [0.09, -0.115], [0.126, -0.07], [0.138, 0.0], [0.134, 0.07], [0.126, 0.14], [0.12, 0.185], [0.02, 0.19]], 0.8)
+      : latheGeo([[0.02, -0.125], [0.09, -0.115], [0.135, -0.07], [0.152, 0.0], [0.146, 0.07], [0.128, 0.14], [0.114, 0.185], [0.02, 0.19]], 0.76);
+    const glutes = [-1, 1].map((s) => baked(new THREE.SphereGeometry(male ? 0.066 : 0.077, 18, 14), { p: [s * 0.06, -0.045, 0.056], s: [1, 1.05, 0.84] }));
     add('pelvis', merge([pelvisGeo, ...glutes]), mat.pants);
     const beltGeo = new THREE.TorusGeometry(0.117, 0.012, 6, 28); beltGeo.rotateX(Math.PI / 2); beltGeo.scale(1, 1, 0.78); beltGeo.translate(0, 0.172, 0);
     add('belt', beltGeo, mat.cuff, { parent: parts.pelvis, outline: false, shadow: false });
@@ -551,7 +576,7 @@ export class Climber {
     const faceGeo = new THREE.SphereGeometry(HEAD_R * 1.006, 32, 18, Math.PI / 2 - 0.85, 1.7, Math.PI / 2 - 0.7, 1.45);
     faceGeo.scale(1, 1.04, 0.98);
     this.faceTex = {};
-    for (const e of ['calm', 'blink', 'focus', 'effort', 'happy', 'ouch', 'rest']) this.faceTex[e] = drawFace(e);
+    for (const e of ['calm', 'blink', 'focus', 'effort', 'happy', 'ouch', 'rest']) this.faceTex[e] = drawFace(e, C, O.lashes);
     this.faceMat = new THREE.MeshStandardMaterial({ map: this.faceTex.calm, transparent: true, roughness: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     const face = new THREE.Mesh(faceGeo, this.faceMat);
     face.renderOrder = 2;
@@ -563,7 +588,7 @@ export class Climber {
     // loose strands framing the face, in front of the ears
     const lockGeo = new THREE.SphereGeometry(0.05, 12, 10); lockGeo.scale(0.3, 1.45, 0.45);
     const locks = [-1, 1].map((s) => baked(lockGeo, { p: [s * 0.108, -0.03, 0.068], r: [0.2, 0, s * 0.14] }));
-    add('hairCap', merge([capGeo, ...bangs, ...locks]), mat.hair, { parent: head });
+    add('hairCap', merge([capGeo, ...bangs, ...(O.locks ? locks : [])]), mat.hair, { parent: head });
     const tieGeo = new THREE.TorusGeometry(0.034, 0.016, 8, 18);
     this.tieAnchor = new V3(0, 0.07, -0.118);
     add('tie', tieGeo, mat.tie, { outline: false, shadow: false });
@@ -573,21 +598,27 @@ export class Climber {
     this.tailPts = [this.tieWorld, ...this.tail];
     this.tailTube = new Tube(tubeRings([[0, 0.048], [0.18, 0.06], [0.45, 0.054], [0.7, 0.04], [0.9, 0.022], [1, 0.012]], 20, 0.32, () => 0, false, true), 10);
     dyn(add('tail', this.tailTube.geo, mat.hair));
+    if (!O.tail) parts.tail.visible = parts.tie.visible = false; // short hair: the chain still runs, unseen
 
     // arms: one tapered tube shoulder → wrist (deltoid, bicep, elbow, climber forearm)
     this.armTube = {}; this.legTube = {};
     const ARM = [[0, 0.052], [0.1, 0.052], [0.3, 0.043], [0.5, 0.032], [0.63, 0.044], [0.85, 0.032], [1, 0.027]];
+    // a tee has short sleeves: the top fifth of the arm tube takes the shirt colour
+    const sleeve = O.top === 'tee' ? (mat.sleeve = M(C.shirt, 0.3)) : null;
     // 3/4 climbing tights down to mid-calf (red cuff), then bare calf and ankle
-    const LEG = [[0, 0.09], [0.12, 0.081], [0.3, 0.07], [0.47, 0.047], [0.53, 0.047], [0.63, 0.053], [0.68, 0.05], [0.685, 0.052], [0.715, 0.051], [0.72, 0.046], [0.82, 0.038], [0.92, 0.031], [1, 0.032]];
-    const legMat = (t) => (t < 0.683 ? 0 : t < 0.718 ? 1 : 2);
+    const long = O.legs === 'long'; // second figure: loose trousers down to the shoe, no cuff
+    const LEG = long
+      ? [[0, 0.09], [0.12, 0.082], [0.3, 0.072], [0.47, 0.056], [0.53, 0.056], [0.63, 0.058], [0.8, 0.054], [0.93, 0.052], [1, 0.05]]
+      : [[0, 0.09], [0.12, 0.081], [0.3, 0.07], [0.47, 0.047], [0.53, 0.047], [0.63, 0.053], [0.68, 0.05], [0.685, 0.052], [0.715, 0.051], [0.72, 0.046], [0.82, 0.038], [0.92, 0.031], [1, 0.032]];
+    const legMat = long ? () => 0 : (t) => (t < 0.683 ? 0 : t < 0.718 ? 1 : 2);
     const fingGeo = (len, r, offs) => merge([-0.026, -0.0087, 0.0087, 0.026].map((x, i) => baked(new THREE.CapsuleGeometry(r, len, 3, 8), { p: [x, len / 2 + offs[i], 0] })));
     const KNUCKLE = [-0.007, 0.002, 0, -0.01];
     for (const s of ['L', 'R']) {
-      this.armTube[s] = new Tube(tubeRings(ARM, 18, BODY.ARM1 + BODY.ARM2), 12);
-      dyn(add('arm' + s, this.armTube[s].geo, mat.skin));
+      this.armTube[s] = new Tube(tubeRings(ARM, 18, BODY.ARM1 + BODY.ARM2, sleeve ? (t) => (t < 0.22 ? 1 : 0) : undefined), 12);
+      dyn(add('arm' + s, this.armTube[s].geo, sleeve ? [mat.skin, sleeve] : mat.skin));
       // hand (the timing actor): big, chalk white, thick outline, two finger rows that curl
       const hand = new THREE.Group(); this.root.add(hand); this['hand' + s] = hand;
-      const chalk = mat['chalk' + s] = M(COLORS.chalk, 0.25); // per hand: it flashes on its own
+      const chalk = mat['chalk' + s] = M(C.chalk, 0.25); // per hand: it flashes on its own
       const palmGeo = new THREE.SphereGeometry(0.042, 16, 12); palmGeo.scale(1.08, 1.25, 0.6); palmGeo.translate(0, 0.045, 0);
       add('palm' + s, palmGeo, chalk, { parent: hand, outline: outlineHand });
       const th = add('thumb' + s, limbGeo(0.016, 0.014, 0.035, 10), chalk, { parent: hand, outline: outlineHand, shadow: false });
@@ -1011,7 +1042,7 @@ export class Climber {
       _tmpA.normalize();
       if (_tmpA.x < 0.35) { _tmpA.x = 0.35; _tmpA.normalize(); }
       _tmpA.lerp(_tmpB.set(1, 0, 0), 0.35);
-    } else if (this.mode === 'fall' && this.fallSt) _tmpA.copy(this.fallSt.right);
+    } else if (this.fallSt && (this.mode === 'fall' || this.mode === 'hang')) _tmpA.copy(this.fallSt.right); // 'hang': RopeClimber (src/rope.js)
     else _tmpA.copy(this.sRight);
     orthoNormal(_tmpA, _tmpA, up);
     this.shAxis.lerp(_tmpA, 1 - Math.exp(-dt * 14));
@@ -1037,7 +1068,7 @@ export class Climber {
     // hand & foot targets for this frame
     const HLt = _tmpC.copy(E.HL.pos), HRt = _tmpD.copy(E.HR.pos);
     let FLt = E.FL.pos, FRt = E.FR.pos;
-    if (this.mode === 'fall') {
+    if (this.mode === 'fall' && !this.fallSt.rope) { // a rope fall poses its own limbs (RopeClimber)
       const F = this.fallSt;
       const t = this.now - F.t0;
       const lying = F.landed && F.kind === 'fall';

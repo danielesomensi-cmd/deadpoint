@@ -38,6 +38,8 @@ export const QUALITY = {
   mid: { dpr: 1.5, shadow: 1024, bloom: true, msaa: 2 },
   low: { dpr: 1, shadow: 0, bloom: false, msaa: 0 },
 };
+// the gym's look: what createWorld() shows until a venue asks for another one with setView()
+export const BOARD_VIEW = { exposure: 0.92, bloom: { strength: 0.5, radius: 0.3, threshold: 0.95 }, near: 0.05, far: 60 };
 
 // Closed outline (N points, unit box [-1,1]^2) of one hold family.
 function holdOutline(fam, rnd, N) {
@@ -167,7 +169,7 @@ export function createWorld({ canvas, holds, quality = 'mid', test = {} }) {
   if (!renderer.getContext()) throw new Error('no webgl');
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.92;
+  renderer.toneMappingExposure = BOARD_VIEW.exposure;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -176,7 +178,7 @@ export function createWorld({ canvas, holds, quality = 'mid', test = {} }) {
   scene.fog = new THREE.Fog('#0a0c11', 9, 22);
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
-  const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 60);
+  const camera = new THREE.PerspectiveCamera(55, 1, BOARD_VIEW.near, BOARD_VIEW.far);
   camera.position.set(0, 1.6, 6);
 
   // ---------- lights ----------
@@ -537,24 +539,73 @@ export function createWorld({ canvas, holds, quality = 'mid', test = {} }) {
   }
 
   // ---------- rendering + quality tiers ----------
-  let W = 1, H = 1, tier = null, Q = null, composer = null, bloomPass = null;
+  // One renderer, one camera, one composer; every venue brings its own THREE.Scene and its look.
+  // `view` is what is on screen: setView() changes it, buildComposer() re-applies it after a tier
+  // change. Composer chain: RenderPass(view.scene) → bloom → view.post… → output → view.final…
+  const view = {
+    scene, exposure: BOARD_VIEW.exposure, bloom: { ...BOARD_VIEW.bloom }, near: BOARD_VIEW.near, far: BOARD_VIEW.far,
+    post: [], output: null, final: [], // passes owned by a venue (they are never disposed here)
+  };
+  let W = 1, H = 1, tier = null, Q = null, composer = null, renderPass = null, bloomPass = null, outputPass = null;
+  const passList = (p) => (p ? [].concat(p) : []);
+  // the pass list of the composer, from the view (the low tier has no composer: no passes run)
+  function chainPasses() {
+    if (!composer) return;
+    renderPass.scene = view.scene;
+    bloomPass.strength = view.bloom.strength; bloomPass.radius = view.bloom.radius; bloomPass.threshold = view.bloom.threshold;
+    bloomPass.enabled = view.bloom.strength > 0;
+    const chain = [renderPass, bloomPass, ...view.post, view.output || outputPass, ...view.final];
+    const pr = renderer.getPixelRatio();
+    for (const p of chain) if (!composer.passes.includes(p)) p.setSize(W * pr, H * pr);
+    composer.passes = chain;
+  }
   function buildComposer() {
-    if (composer) { composer.renderTarget1.dispose(); composer.renderTarget2.dispose(); composer = null; }
+    if (composer) {
+      composer.renderTarget1.dispose(); composer.renderTarget2.dispose();
+      bloomPass.dispose(); outputPass.dispose();
+      composer = renderPass = bloomPass = outputPass = null;
+    }
     if (!Q.bloom) return;
     const isGL2 = renderer.capabilities.isWebGL2;
     const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: isGL2 ? Q.msaa : 0 });
     composer = new EffectComposer(renderer, rt);
-    composer.addPass(new RenderPass(scene, camera));
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.3, 0.95);
-    composer.addPass(bloomPass);
-    composer.addPass(new OutputPass());
+    renderPass = new RenderPass(view.scene, camera);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), view.bloom.strength, view.bloom.radius, view.bloom.threshold);
+    outputPass = new OutputPass();
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(W, H);
+    chainPasses();
+  }
+  // Show another scene and/or change the look. Only the keys given change:
+  //   scene                          the THREE.Scene to render (it gets userData.tier, see setQuality)
+  //   exposure                       renderer.toneMappingExposure
+  //   bloom { strength, radius, threshold }   UnrealBloomPass parameters (strength 0 skips the pass)
+  //   near, far                      camera planes
+  //   post  (pass | [passes] | null) extra passes after the bloom, in linear HDR, before the output pass
+  //   output (pass | null)           replaces three's OutputPass: it must tone-map and encode itself
+  //   final (pass | [passes] | null) passes after the output pass, on the display-referred image
+  // Passes belong to the caller and only run on the tiers that have a composer (high, mid): on low
+  // the scene is drawn straight to the canvas and its materials are tone-mapped by the renderer.
+  function setView(v) {
+    if (v.scene) view.scene = v.scene;
+    if (v.exposure != null) view.exposure = v.exposure;
+    if (v.bloom) Object.assign(view.bloom, v.bloom);
+    if (v.near != null) view.near = v.near;
+    if (v.far != null) view.far = v.far;
+    if (v.post !== undefined) view.post = passList(v.post);
+    if (v.output !== undefined) view.output = v.output || null;
+    if (v.final !== undefined) view.final = passList(v.final);
+    view.scene.userData.tier = tier;
+    renderer.toneMappingExposure = view.exposure;
+    if (camera.near !== view.near || camera.far !== view.far) { camera.near = view.near; camera.far = view.far; camera.updateProjectionMatrix(); }
+    chainPasses();
   }
   function setQuality(name) {
     if (tier === name) return;
     tier = name;
-    scene.userData.tier = name; // the climber reads it for its outline width / fake shadow
+    // the climber reads the tier of the scene it is drawn in, for its outline width / fake shadow
+    scene.userData.tier = name;
+    view.scene.userData.tier = name;
     Q = { ...QUALITY[name], ...(test.quality || {}) };
     const dpr = Math.min(window.devicePixelRatio || 1, Q.dpr);
     renderer.setPixelRatio(dpr);
@@ -577,7 +628,7 @@ export function createWorld({ canvas, holds, quality = 'mid', test = {} }) {
   function render() {
     if (test.noRender) return;
     if (composer) composer.render();
-    else renderer.render(scene, camera);
+    else renderer.render(view.scene, camera);
   }
   setQuality(quality);
 
@@ -585,9 +636,11 @@ export function createWorld({ canvas, holds, quality = 'mid', test = {} }) {
     renderer, scene, camera, wall, pads, holdsById: byId,
     lightProblem, scheduleSweep, revealAll, updateLit, puff, updateChalk,
     setAngle, worldYOf, padHit, updatePads,
-    setQuality, resize, render,
+    setQuality, setView, resize, render,
     get quality() { return tier; },
     get angle() { return angle; },
+    get view() { return view; },         // read-only: change it through setView()
+    get composer() { return composer; }, // null on the low tier (tests, stats)
   };
 }
 

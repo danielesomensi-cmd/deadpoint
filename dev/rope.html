@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Deadpoint · rope harness</title>
+<!-- DEV ONLY (never built into dist/): src/rope.js (RopeClimber, createRope, createBelayer) on a plain
+     tilted wall with a generated route. Everything is also on window.__ROPE (see dev/rope.js).
+     ?angle=<deg>  ?route=<id>  ?stance=<index or 0..1>  ?clipped=<n bolts, default: all below her>
+     ?gear=<shoes>,<rope>,<draws>,<extra>   (gear=0: the gym outfit)   ?slack=<m>
+     ?state=climb|clip|fall|hang|lower|cheer  ?p=<clip phase 0..1>  ?run (play the clip)  ?hung=1 (draw already on the bolt)
+     ?clipping (fall with the rope in her hand)  ?t=<s to run after the state is set>  ?len=<m of rope when hanging>
+     ?top=1 (hang from the anchor)  ?cam=game|side|close|gear|back|front|belayer|wide  ?span=<m framed>  ?yaw= ?dist= ?dy=
+     ?lock=1 (no free running: drive it with __ROPE.set / __ROPE.run)  ?hud=0 -->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 6px; top: 6px; font: 600 11px/1.35 ui-monospace, monospace; color: #fff; background: rgba(0,0,0,.55); padding: 4px 7px; border-radius: 6px; white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script type="module" src="./rope.js"></script>
+</body>
+</html>

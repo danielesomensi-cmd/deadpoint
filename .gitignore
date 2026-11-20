@@ -3,3 +3,10 @@ dist/
 test/shots/
 *.log
 .DS_Store
+
+# scratch: design-phase prototypes (reference only, not shipped)
+dev/salvage/
+dev/progress/
+test/shots_dev/
+dev/.build-*/
+dev/review-*/

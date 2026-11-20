@@ -4,6 +4,9 @@
 // deadpoint; the tic-tic-TAC is in key (A4, C5, then D) and the catch restarts the bar.
 
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+const D_MINOR = [2, 4, 5, 7, 9, 10, 0]; // the gym's scale (pitch classes), for the cues that walk it
+// `n` scale steps below `m` (countTick, in any venue's key)
+export function stepsBelow(m, n, scale) { while (n-- > 0) { m--; while (!scale.includes(((m % 12) + 12) % 12)) m--; } return m; }
 const BPM = 90;
 const FLOW_COMBO = 3; // mirrors TUNE.flowCombo (audio stays free of game imports)
 
@@ -72,6 +75,10 @@ export class Sound {
     this.perfectN = 0;
     this.tickN = 0; this.lastTickT = -9;
     this.skipHitT = -1;
+    // Open Air (src/audio-outdoor.js installOutdoor): the venue engine. null = this file alone, the
+    // gym as it always was. Every `this.od` hook below returns false while the venue is the gym.
+    this.od = null;
+    this.riserBus = null;  // where the flight riser goes (the venue's music bus; null = the gym's)
   }
 
   // Must be called from a user gesture (or with an OfflineAudioContext for tests).
@@ -101,6 +108,7 @@ export class Sound {
     comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 3.2;
     comp.attack.value = 0.003; comp.release.value = 0.22;
     this.out.connect(clip); clip.connect(comp); comp.connect(c.destination);
+    this.comp = comp;      // the last node before the destination (meters tap it; nothing else reads it)
     this.master = c.createGain(); this.master.gain.value = 0.85; this.master.connect(this.out);
 
     this.white = this.noiseBuf('white', 2.5);
@@ -109,7 +117,7 @@ export class Sound {
 
     this.verb = c.createConvolver();
     this.verb.buffer = this.impulse(low ? 2 : 3.4, 3.2);
-    const verbRet = c.createGain(); verbRet.gain.value = 0.5;
+    const verbRet = this.verbRet = c.createGain(); verbRet.gain.value = 0.5;
     this.verb.connect(verbRet); verbRet.connect(this.master);
 
     this.sfx = c.createGain(); this.sfx.gain.value = 0.9; this.sfx.connect(this.master);
@@ -163,7 +171,7 @@ export class Sound {
     // Room tone: ventilation hum, always on, very quiet.
     const room = c.createBufferSource(); room.buffer = this.brown; room.loop = true;
     const roomLP = c.createBiquadFilter(); roomLP.type = 'lowpass'; roomLP.frequency.value = 320;
-    const roomG = c.createGain(); roomG.gain.value = 0.014;
+    const roomG = this.roomG = c.createGain(); roomG.gain.value = 0.014;
     room.connect(roomLP); roomLP.connect(roomG); roomG.connect(this.master); room.start();
 
     this.applyIntensity(this.intensity(0), 0, true);
@@ -175,6 +183,7 @@ export class Sound {
       this.thudNext = c.currentTime + 4;
       this.timer = setInterval(() => this.schedule(), 25);
     }
+    if (this.od) this.od.init();
   }
 
   // ---------- persistent voices ----------
@@ -445,6 +454,7 @@ export class Sound {
     this.run(c.currentTime + 0.14, c.currentTime);
   }
   run(ahead, now) {
+    if (this.od && this.od.run(ahead, now)) return; // a crag or the hub: its own conductor, ambience and heartbeat
     const sd = 60 / this.bpm / 4;
     if (this.nextT < now - 0.2) this.nextT = now + 0.02;
     this.applyIntensity(this.intensity(now), now);
@@ -552,7 +562,7 @@ export class Sound {
     this.padLP.frequency.cancelScheduledValues(t);
     this.padLP.frequency.setTargetAtTime(2400, t, Math.max(0.05, T / 3));
     const hold = T + 1.6; // slow motion stretches the real flight: hold the peak until the TAC cuts it
-    const cut = c.createGain(); cut.gain.value = 1; cut.connect(this.music);
+    const cut = c.createGain(); cut.gain.value = 1; cut.connect(this.riserBus || this.music);
     const a = this.noise({ t, dur: hold, buf: 'pink', type: 'bandpass', f: 400, f2: 5000, sweep: T, Q: 1.6, g: 0.0002, dest: cut });
     const b = this.noise({ t, dur: hold, buf: 'white', type: 'highpass', f: 6000, Q: 0.7, g: 0.0002, dest: cut });
     for (const [n, peak] of [[a, 0.5], [b, 0.22]]) {
@@ -564,6 +574,7 @@ export class Sound {
       g.exponentialRampToValueAtTime(0.0001, t + hold);
     }
     this.whooshNode = { cut, t0: t };
+    if (this.od) this.od.flight(T, t);
   }
   stopWhoosh(at) {
     const c = this.ctx; if (!c) return;
@@ -579,6 +590,7 @@ export class Sound {
       this.rhythm.gain.setTargetAtTime(1, t + 0.03, 0.1);
       this.padLP.frequency.cancelScheduledValues(t);
       this.padLP.frequency.setTargetAtTime(PAD_LP[Math.max(0, this.I)], t, 0.5);
+      if (this.od) this.od.unflight(t);
     }
   }
   duckMusic(t, depth = 0.6) {
@@ -603,6 +615,7 @@ export class Sound {
     const t = this.now();
     this.stopWhoosh(t);
     this.catches++;
+    if (this.od && this.od.catchHold(t, q, combo, holdType)) return; // rock, not plastic: the catch plays the route's tune
     const k = q === 'perfect' ? 1 : q === 'good' ? 0.85 : 0.78;
     const bright = holdType === 'jug' ? 0.85 : holdType === 'sloper' ? 0.7 : 1.15;
     // hand slap
@@ -630,7 +643,7 @@ export class Sound {
     this.noise({ t, dur: 0.32, buf: 'white', type: 'bandpass', f: 3200, f2: 700, Q: 2, g: 0.4, a: 0.005 });
     this.grunt(t + 0.05, reason === 'pump' ? 0.85 : 1.08, 0.18, 0.3);
     // dissonant low brass bend D -> C# down
-    this.saws({ t, notes: [38, 50], det: this.low ? [0] : [-8, 8], bend: -1, f0: 300, f1: 900, sweep: 0.2, Q: 2, g: 0.2, a: 0.04, sus: 0.7, dur: 0.6, rel: 0.4, dest: this.hits });
+    if (!(this.od && this.od.miss(t))) this.saws({ t, notes: [38, 50], det: this.low ? [0] : [-8, 8], bend: -1, f0: 300, f1: 900, sweep: 0.2, Q: 2, g: 0.2, a: 0.04, sus: 0.7, dur: 0.6, rel: 0.4, dest: this.hits });
   }
   // the fall: tape stop (pad bends down 2 semitones, music fades), low boom, silence, the drone returns
   fallWhoosh() {
@@ -638,6 +651,7 @@ export class Sound {
     const t = this.now();
     this.stopWhoosh(t);
     this.catches = 0;
+    if (this.od && this.od.fall(t)) return;
     this.noise({ t, dur: 0.75, buf: 'pink', type: 'lowpass', f: 2600, f2: 380, Q: 0.6, g: 0.16, a: 0.08 });
     for (const tg of [this.tape.gain, this.wetTape.gain]) {
       tg.cancelScheduledValues(t); tg.setValueAtTime(tg.value, t);
@@ -657,6 +671,7 @@ export class Sound {
   land(hard = 1) {
     if (!this.ctx) return;
     const t = this.now();
+    if (this.od && this.od.land(t, hard)) return; // dirt and gravel, not a crash pad
     this.tone({ t, f: 78, f2: 36, dur: 0.38, g: 0.85 * hard, glide: 0.3 });
     this.tone({ t, f: 170, f2: 85, dur: 0.16, g: 0.35 * hard, glide: 0.12 });
     this.noise({ t, dur: 0.3, buf: 'brown', type: 'lowpass', f: 420, g: 0.65 * hard, a: 0.003 });
@@ -667,6 +682,7 @@ export class Sound {
   feet(q) {
     if (!this.ctx) return;
     const t = this.now();
+    if (this.od && this.od.feet(t, q)) return;
     this.tone({ t, f: 1900, f2: 2800, dur: 0.06, g: 0.05, glide: 0.05 });
     this.tone({ t, f: 220, f2: 90, dur: 0.08, g: q ? 0.3 : 0.18 });
     this.noise({ t, dur: 0.035, buf: 'white', type: 'highpass', f: 4200, g: 0.05 });
@@ -675,6 +691,7 @@ export class Sound {
   footstep() {
     if (!this.ctx) return;
     const t = this.now();
+    if (this.od && this.od.footstep(t)) return;
     this.tone({ t, f: 240, f2: 110, dur: 0.06, g: 0.12 });
     if (this.rnd() < 0.6) this.tone({ t, f: 2100 + this.rnd() * 500, f2: 2900, dur: 0.04, g: 0.02, glide: 0.035 });
   }
@@ -744,13 +761,15 @@ export class Sound {
     this.noise({ t: T(0), dur: 0.05, buf: 'white', type: 'bandpass', f: 1400, Q: 0.8, g: 0.05, dest: out });
     this.noise({ t: T(0.44), dur: 0.1, buf: 'white', type: 'highpass', f: 4200, g: 0.06, a: 0.02, dest: out });
   }
-  // allez tapped: a warm lift (major third up), the friend's energy
+  // allez tapped: a warm lift, the friend's energy. It used to be E G# B whatever was playing; now it
+  // is the chord under it, rising (Dm: D5 F5 A5; outdoors the venue's chord of the moment).
   allezTap() {
     if (!this.ctx) return;
-    const t = this.now();
-    this.tone({ t, f: mtof(76), dur: 0.22, g: 0.07, wave: 'triangle' });
-    this.tone({ t: t + 0.07, f: mtof(80), dur: 0.26, g: 0.07, wave: 'triangle' });
-    this.tone({ t: t + 0.14, f: mtof(83), dur: 0.4, g: 0.07, wave: 'triangle' });
+    const t = this.now(), p = this.chord.pad;
+    const n = (this.od && this.od.lift(t)) || [p[2] + 12, p[3] + 12, p[1] + 24];
+    this.tone({ t, f: mtof(n[0]), dur: 0.22, g: 0.07, wave: 'triangle' });
+    this.tone({ t: t + 0.07, f: mtof(n[1]), dur: 0.26, g: 0.07, wave: 'triangle' });
+    this.tone({ t: t + 0.14, f: mtof(n[2]), dur: 0.4, g: 0.07, wave: 'triangle' });
   }
   // bubbles: a soft rising blip when one appears, a pop when tapped
   bubble(kind) {
@@ -771,14 +790,17 @@ export class Sound {
       this.tone({ t: t + 0.1, f: mtof(83), dur: 0.18, g: 0.06, wave: 'triangle' });
     }
   }
-  // jump bubble countdown blip (one per remaining step)
+  // jump bubble countdown blip (one per remaining step): the scale walking up to the high tonic
+  // (C6, Bb5, A5... for 1, 2, 3 steps left in the gym; it used to be a whole-tone row, F# G# A#)
   countTick(n) {
     if (!this.ctx) return;
-    this.tone({ t: this.now(), f: mtof(84 - n * 2), dur: 0.035, g: 0.04, wave: 'square', lp: 2500 });
+    const m = (this.od && this.od.countNote(n)) || stepsBelow(86, n, D_MINOR);
+    this.tone({ t: this.now(), f: mtof(m), dur: 0.035, g: 0.04, wave: 'square', lp: 2500 });
   }
   ledBlip(i) {
     if (!this.ctx) return;
     const t = this.now();
+    if (this.od && this.od.blip(t, i)) return; // outdoors: the first notes of the route's tune
     this.tone({ t, f: mtof(74 + [0, 3, 5, 7, 10, 12, 15, 17][i % 8]), dur: 0.07, g: 0.035, wave: 'triangle' });
   }
   // Countdown to the deadpoint: tic (A4), tic (C5, C#5 in the crux), TAC (D, a taiko + chord stab).
@@ -788,6 +810,7 @@ export class Sound {
     const t = this.ctx.currentTime + Math.max(0, delay) + 0.004;
     if (t - this.lastTickT > 0.8) this.tickN = 0;
     this.lastTickT = t;
+    if (this.od && this.od.tick(accent, t)) return; // same clicks, the venue's instrument, the call in key
     if (!this.flying) { // feet / match countdowns: the rhythm steps aside too
       const g = this.rhythm.gain;
       g.cancelScheduledValues(t); g.setTargetAtTime(0.316, t - 0.05, 0.013);
@@ -816,7 +839,7 @@ export class Sound {
   }
   matchCue() {
     if (!this.ctx) return;
-    this.tone({ t: this.now(), f: mtof(81), dur: 0.08, g: 0.04, wave: 'triangle' });
+    this.tone({ t: this.now(), f: mtof((this.od && this.od.fifth()) || 81), dur: 0.08, g: 0.04, wave: 'triangle' });
   }
   // top stinger: gong + taiko + crash, then Bb – C – D major (brass, strings, choir), applause
   top(flash) {
@@ -824,6 +847,7 @@ export class Sound {
     const c = this.ctx, t = this.now();
     this.stopWhoosh(t);
     this.catches = 0;
+    if (this.od && this.od.top(t, flash)) return; // the anchor: the venue's cadence, no gong, no applause
     this.topUntil = t + 4;
     this.applyIntensity(4, t);
     this.duckMusic(t, 0.5);
@@ -862,6 +886,7 @@ export class Sound {
   over() {
     if (!this.ctx) return;
     const t = this.now();
+    if (this.od && this.od.over(t)) return;
     [69, 65, 64, 62].forEach((m, i) => this.saws({ t: t + i * 0.45, notes: [m], det: [-5, 5], f0: 900, f1: 1800, f2: 1200, sweep: 0.2,
       g: 0.05, a: 0.08, sus: 0.8, dur: i === 3 ? 1.6 : 0.4, rel: 0.6, dest: this.sfx }));
     this.saws({ t, notes: [38, 45], det: [-8, 8], f0: 200, f1: 700, sweep: 0.5, Q: 1.5, g: 0.12, a: 0.3, sus: 0.8, dur: 2.4, rel: 1.2, dest: this.hits });
