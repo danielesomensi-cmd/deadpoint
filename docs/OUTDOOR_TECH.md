@@ -7,6 +7,8 @@ code and this file disagree, fix this file (section "Amendments") and tell the o
 (whoever changes a contract adds a dated line here AND edits the section in place)
 - 2026-11-13 · foundation · §2.7 and §3 rewritten to the landed code. `world.setView` also takes `near`, `post`, `output`, `final` (composer passes) and only changes the keys given; `Venue.view` may carry them. `venue.setQuality` never touches the renderer. `setVenue(v)` specified (climber left hidden, attempt dropped). Hooks: `onEvent` gets every event first (true = consumed), not only unknown ones; `timing` is tri-state (source / null / undefined) and a source may carry `pos`, `label`, `sub`; `choreo` also runs off the holds; `hud(A, force, fx)` may return `{ hint, next }`; `update`, `onPress`, `over` get `fx` as last argument; `over` and `onFall` / `onTop` replace the board only when they return true; `fx` grew (`burst`, `punch`, `hitstop`, `warmPulse`, `tip`, `noteTiming`, `place`, `endAttempt`, `evTime`, state getters); camera `ctx` defined. `startRoute` / `startProject` / `goHub` are wave 2.
 
+- 2026-11-20 · integration · wave 2 landed. `src/outdoor.js` = `installOutdoor(host)` (the save, the hub, the lazy crag + rope + belayer, the director); `game.js` gained `beginRoute(venue, session)`, `beginProject(problem)`, `enterVenue(venue)`, `showBoardTitle()` and hands them to it as `host` (§3 "Flows"). `goTitle()` goes back to the hub tab the session came from. §2.9 as landed: `createRope(wall, KIT, opts)` with `attach(climber)` / `attachBelayer(b)` (then no `setEnds`), `gate(i, out)` / `anchorGate(out)`, `setState({ hung, clipped, top })`, `reset()`, `setVisible(b)`; `RopeClimber.clipPose(p, { hand, bolt, gate, hung })`, `ropeSpec(tie, gate, { dist, up, ropeOut, stretch })` builds the third argument of `fall('rope')`, `lowerBy()` returns false on the ground. The audio engine is optional at build time (`import.meta.glob`). Gate: `node test/e2e.mjs outdoor`.
+
 ## 0. Rules for everyone
 
 **Hard constraints**
@@ -421,11 +423,20 @@ are wall-local V3 and are copied; times are simT seconds.
 - getters: `mode` (`title|intro|climb|fallen|topped|over`) · `simT` · `paused` · `busy` (a fade cut or
   the pull-on is running: the board ignores taps) · `attempt` · `session` · `venue`
 
-**Not landed (wave 2):** `startRoute(routeId, loadout)`, `startProject(problem)`, `goHub(tab)` next to
-`startSession`, and `__DP.startRoute`. Board assumptions still in the flow that a `RouteSession` will
-meet: `showCard`, `updateHud(force)` and `hintFor` read `session.log.length` (and `session.daily`,
-`session.g`); the retry toast in `endAttempt` reads `TUNE.attempts`; the pause and quit buttons go to
-the board title (`goTitle`).
+**Flows (wave 2, `src/outdoor.js` ↔ `game.js`).** `installOutdoor(host)` is called once at the end of
+`startGame()`; `host = { world, sfx, climber, BOARD_HOLDS, root, fx, tier(), today(), bestG(), latency(),
+enterVenue(v), beginRoute(v, session), beginProject(problem), showBoardTitle() }`. It returns
+`{ hub, rhud, showHub(tab), startRoute(routeId, loadout), startProject(routeId, sec), boardOver(session),
+retryToast(prev, session), cardHtml(session), leaveHub(), save, crag, rope, belayer, visit }` (tests:
+`__DP.OD`, `__DP.startRoute(id, loadout)`, `__DP.goHub(tab)`).
+- Hub → `onStartRoute` → `startRoute`: mods from the rack (`gear.loadoutMods` + `meta.routeCtx`), the crag
+  built for the route, a `RouteSession`, gear on the climber, then `host.beginRoute` (the board's intro →
+  attempt flow with the director's hooks). `RouteSession.finishAttempt()` only answers `retry` / `over`;
+  `over` → `director.over()` saves the visit (`meta.applyRouteVisit`) and shows the result card.
+- A crux replica (`onReplica`, `onStartProject`) is a one-problem board `Session` with `session.replica =
+  { routeId, sec }`; `gameOver()` calls `OD.boardOver(session)` for every board session (fitness, warm-up,
+  beta pips). The over screen always shows Menu (back to the hub).
+- Quit from the pause menu on a route → the hub's CRAG tab; nothing is saved for an abandoned visit.
 
 ## 4. Files and owners
 

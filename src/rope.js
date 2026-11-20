@@ -380,7 +380,7 @@ export class RopeClimber extends Climber {
         v.x *= Math.exp(-3 * h); // the feet do not slide
       }
       // the swing dies: air and the rope over the carabiner first, then she steadies herself
-      const c = R.pre ? 6 : this.mode === 'hang' ? 1.3 : 0.45 + 4.2 * smoothstep((R.tc - 1.0) / 1.2);
+      const c = R.pre ? 6 : this.mode === 'hang' ? 1.6 : 0.45 + 4.2 * smoothstep((R.since - 0.9) / 1.1);
       const vAlong = v.dot(ru), k = Math.exp(-c * h);
       v.multiplyScalar(k).addScaledVector(ru, vAlong * (1 - k)); // only across the rope
       // a slight sway while she hangs (never a dead-still puppet)
@@ -445,7 +445,7 @@ export class RopeClimber extends Climber {
     // --- settled?
     if (R.caught) {
       R.calm = v.lengthSq() < 0.0625 && (R.fixed || R.tc > R.Ts + 0.2) ? R.calm + h : 0;
-      if (this.mode === 'fall' && (R.calm > 0.25 || R.tc > 2.8)) {
+      if (this.mode === 'fall' && (R.calm > 0.25 || R.since > 2.6)) {
         this.mode = 'hang'; F.landed = true; F.landT = this.now; R.hangT = R.t; R.calm = Math.max(R.calm, 0.25);
         this.setExpr('rest');
         if (this.onSettle && !R.quiet) this.onSettle();
@@ -837,6 +837,14 @@ export class RopeClimber extends Climber {
       else { arc(H, bolt, grab, smoothstep((p - 1 / 3) / 0.26), 0.12); took = hung = true; hold = p > 0.58; grip = hold ? 1 : 0.25; }
     }
     if (side === 'L') { I.drivenL = true; I.gripL = grip; } else { I.drivenR = true; I.gripR = grip; }
+    // the shoulders hang under the midpoint of the hands: cancel what the travelling hand would do to
+    // them (she stays on her feet and on the other arm, sagging a little onto it)
+    I.driveS.addScaledVector(_cF.subVectors(from, H), 0.5).addScaledVector(g, 0.025 * Math.min(1, p * 5));
+    // a bolt out of reach from the stance (a high clip): she stands up for it once and stays tall
+    // until the rope is in, instead of bobbing with every trip of the hand
+    const oth = I[side === 'L' ? 'HR' : 'HL'];
+    const lift = clamp(gate.y - 0.5 - ((from.y + oth.y) * 0.5 - 0.3), 0, 0.45);
+    if (lift > 0) I.driveS.y += lift * smoothstep((p - (pre ? 0.3 : 0.08)) / 0.2) * (p > 1 ? Math.max(0, 1 - (p - 1) * 4) : 1);
     I.look = this._clipLook || (this._clipLook = new V3()); I.look.copy(ctx.gate);
     // lean toward the bolt; a small rise carries the hand through the last third
     const w = smoothstep(p * 4) * (p > 1 ? Math.max(0, 1 - (p - 1) * 4) : 1), rise = p >= D && p <= 1 ? Math.sin(Math.PI * 0.5 * (p - D) * 3) : 0;
@@ -863,9 +871,18 @@ function arc(out, a, b, e, lift = 0.12) {
 // Rope spec for RopeClimber.fall('rope') from what the rules know: `tie` and `anchor` (wall-local),
 // the slack in the system (0.6 m, +1.2 when she falls while clipping), the metres of rope out and
 // the stretch of the rope (mods.stretch). The catch then ends where RouteAttempt.fallIfNow() says.
-export function ropeSpec(tie, anchor, { slack = 0.6, ropeOut = 0, stretch = 0.06 } = {}, out = {}) {
-  const len = Math.max(0.3, tie.distanceTo(anchor) + slack);
-  out.anchor = anchor; out.len = len; out.stretch = clamp((stretch * Math.max(ropeOut, len)) / len, 0, 1.5);
+// With `dist` (the rules' fall: ropeFall event `dist`, fallIfNow().dist) and `up` (climber.wup) the
+// rope is cut so that she comes to rest `dist` metres below where she is now, whatever the slack.
+export function ropeSpec(tie, anchor, { slack = 0.6, ropeOut = 0, stretch = 0.06, dist = null, up = null } = {}, out = {}) {
+  const d = tie.distanceTo(anchor);
+  let len = Math.max(0.3, d + slack), X = stretch * Math.max(ropeOut, len);
+  if (dist !== null && up) {
+    // at rest she hangs len + X (1 - RECOIL) under the anchor; now she is `over` above it
+    const over = (tie.x - anchor.x) * up.x + (tie.y - anchor.y) * up.y + (tie.z - anchor.z) * up.z;
+    X = Math.min(X, 0.45 * Math.max(0.1, dist - over));
+    len = Math.max(0.3, d, dist - over - X * (1 - RECOIL));
+  }
+  out.anchor = anchor; out.len = len; out.stretch = clamp(X / len, 0, 1.5);
   return out;
 }
 
@@ -886,7 +903,7 @@ export function createRope(wall, kit = KIT, opts = {}) {
   wall.add(group);
 
   // ----- state
-  let nB = 0, time = 0;
+  let nB = 0, nT = 0, time = 0;   // bolts; bolts + the anchor (the last "draw": the lower-off)
   const hung = new Array(MAXB).fill(false), clipped = new Array(MAXB).fill(false);
   const boltP = [], gateP = [], dirD = [];
   for (let i = 0; i < MAXB; i++) { boltP.push(new V3()); gateP.push(new V3()); dirD.push(new V3(0, -1, 0)); }
@@ -1040,6 +1057,7 @@ void main() {
       X[i].lerpVectors(a, b, u).addScaledVector(gLoc, sag * 4 * u * (1 - u));
       keepOut(X[i]); XP[i].copy(X[i]);
     }
+    liveL = L;
   }
   // the live chain re-sampled between its node j0 and the tie-in (after a clip: the rope from the
   // new draw up to her is the part of the bight she was holding)
@@ -1058,6 +1076,7 @@ void main() {
       X[i].lerpVectors(_old[k], _old[k + 1], clamp((s - acc) / l, 0, 1));
       XP[i].copy(X[i]);
     }
+    liveL = total;
   }
   function polyLen(arr, n) { let s = 0; for (let i = 0; i < n - 1; i++) s += arr[i].distanceTo(arr[i + 1]); return s; }
 
@@ -1067,7 +1086,11 @@ void main() {
     let path = dA, pin = hasHand && pullK > 0.001;
     if (pin) path = lerp(dA, a.distanceTo(hand) + hand.distanceTo(tie), pullK);
     const want = fixedLen !== null ? fixedLen : taut ? path : path + slack;
-    const L = Math.max(want, path * 1.002);
+    // more rope comes into the span at a finite rate (slack that appears in a fall runs in: a chain
+    // that grows by metres in one frame would buckle); less is taken at once
+    const L0 = Math.max(want, path * 1.002);
+    // (and in a fall the rope she had in her hand runs back through the draw, it does not vanish)
+    const L = L0 > liveL ? Math.max(path * 1.002, Math.min(L0, liveL + 7 * dt)) : fixedLen !== null ? Math.max(L0, liveL - 7 * dt) : L0;
     liveL = L; liveGeo = L;
     const seg = L / NL;
     const sub = clamp(Math.ceil(dt * 90), 1, 4), h = dt / sub, keep = taut ? 0.9 : 0.985, gk = G * h * h;
@@ -1124,13 +1147,13 @@ void main() {
 
     // draws: hang along gravity, pulled toward the rope when it is loaded; never into the rock
     let last = -1, nH = 0;
-    for (let i = 0; i < nB; i++) if (clipped[i]) last = i;
-    for (let i = 0, prev = -1; i < nB; i++) {
+    for (let i = 0; i < nT; i++) if (clipped[i]) last = i;
+    for (let i = 0, prev = -1; i < nT; i++) {
       const dir = dirD[i];
       _w.copy(gLoc);
       if (clipped[i] && tension > 0.01) {
         let nx = -1;
-        for (let k = i + 1; k < nB; k++) if (clipped[k]) { nx = k; break; }
+        for (let k = i + 1; k < nT; k++) if (clipped[k]) { nx = k; break; }
         _u.subVectors(prev < 0 ? belay : gateP[prev], gateP[i]).normalize();
         _p.subVectors(nx < 0 ? tie : gateP[nx], gateP[i]).normalize();
         _w.addScaledVector(_u.add(_p), 3 * tension);
@@ -1154,7 +1177,7 @@ void main() {
     // the taut part: belayer -> clipped draws, the rope bending over each carabiner
     nPts = 0;
     let geoLen = 0, from = belay, firstSpan = true;
-    for (let i = 0; i < nB; i++) {
+    for (let i = 0; i < nT; i++) {
       if (!clipped[i]) continue;
       const gt = gateP[i], d = from.distanceTo(gt);
       geoLen += d;
@@ -1237,21 +1260,25 @@ void main() {
     // quickdraws at route.bolts (hidden until hung); nothing clipped
     setRoute(route) {
       const B = (route && route.bolts) || [];
-      nB = Math.min(MAXB, B.length);
-      for (let i = 0; i < nB; i++) {
-        boltP[i].set(B[i].x, B[i].y - 0.012, 0.016);
+      nB = Math.min(MAXB - 1, B.length);
+      nT = nB + (route && route.anchor ? 1 : 0);
+      for (let i = 0; i < nT; i++) {
+        const b = i < nB ? B[i] : route.anchor;
+        boltP[i].set(b.x, b.y - 0.012, 0.016);
         dirD[i].copy(gLoc); if (dirD[i].z < 0.07) { dirD[i].z = 0.07; dirD[i].normalize(); }
         gateP[i].copy(boltP[i]).addScaledVector(dirD[i], DRAW_LEN);
         hung[i] = clipped[i] = false;
       }
       liveFrom = -2;
     },
-    // a draw shows when hung; the rope runs through the clipped ones (a clipped draw is hung)
+    // a draw shows when hung; the rope runs through the clipped ones (a clipped draw is hung).
+    // top: true = the rope is through the anchor too (the chains are clipped: lowering)
     setState(s) {
       for (let i = 0; i < nB; i++) {
         clipped[i] = !!(s && s.clipped && s.clipped[i]);
         hung[i] = clipped[i] || !!(s && s.hung && s.hung[i]);
       }
+      if (nT > nB) clipped[nB] = hung[nB] = !!(s && s.top);
     },
     // rope ends, every frame (wall-local). With attach()/attachBelayer() they are read by update().
     setEnds(belayLocal, tieLocal) { if (belayLocal) belay.copy(belayLocal); if (tieLocal) tie.copy(tieLocal); },
@@ -1273,6 +1300,8 @@ void main() {
     update,
     // where the rope runs through the draw of bolt i (wall-local): the anchor of a fall held by it
     gate(i, out = new V3()) { return out.copy(gateP[clamp(i | 0, 0, MAXB - 1)]); },
+    // ... and through the lower-off at the anchor (= gate(route.bolts.length)): hangOn() from it to lower her
+    anchorGate(out = new V3()) { return out.copy(gateP[nB]); },
     lowestPoint() { return low; },
     // polyline length against the length the rope should have (straight spans + the rope in the live span)
     stats() { return stat; },

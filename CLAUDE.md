@@ -19,6 +19,10 @@ node test/e2e.mjs smoke                    # quicker: one problem, errors only
 QUICK=1 DPR=0.75 node test/e2e.mjs visual mobile   # lockstep screenshots into test/shots/
 npm run test:audio     # renders every sound offline, prints peak/RMS dBFS
 npm test               # check:gen + sim + build + e2e flow
+# Open Air (routes on rock): pure rules checks, then the browser gate (build first)
+npm run check:route && npm run sim:route -- 200 --check && node test/meta_check.mjs --real && npm run check:music
+npm run test:outdoor   # hub -> CRAG -> rack -> a route with a bot (clips, a rope fall, the anchor), result, save
+GPU=1 npm run shots:crag | shots:rope | shots:hub      # screenshots of the outdoor modules (dev/ harness pages)
 ```
 
 Headless Chromium renders WebGL in software (SwiftShader): about 2-3 fps with bloom. The visual test
@@ -35,6 +39,20 @@ Use `QUICK=1`, `DPR=0.75` and `TIER=low` to iterate faster. `flow` and `smoke` s
 | `game.js` | Flow (title/intro/climb/fallen/topped/over), choreography (`driveClimber`: maps the attempt state to climber targets: hand arcs, deadpoint drive, feet cut, rest shake, match), events → sound/juice, camera, HUD, FX canvas (timing rings, popups), input, perf guard. |
 | `audio.js` | Procedural Web Audio: layered lo-fi score that follows the climb, foley (catch, whoosh, land, heartbeat when pumped). No samples. |
 | `style.css`, `index.html` | HUD and screens. Keep the `[hidden] { display: none !important }` rule: several overlays set `display` and would otherwise cover the game. |
+
+### Open Air (the second half: sport routes on rock, on a rope)
+Design in `docs/OUTDOOR_GDD.md`, contracts in `docs/OUTDOOR_TECH.md` (read its Amendments first). The
+board mode is untouched: `logic.js` is not edited, outdoor rules extend it by subclass.
+
+| File | Role |
+| --- | --- |
+| `shapes.js`, `route.js`, `gear.js`, `meta.js`, `replica.js` | **Pure rules** (Node checks). Route generator + `RouteAttempt`/`RouteSession` (clips, run-outs, rope falls, links, rests), the rack → mods, the save (`deadpoint:save`) and unlocks, crux replicas for the board. |
+| `venue.js` | The seam: `game.js` talks to the active venue `V` (the board adapter or the crag) and to its optional `director` hooks. |
+| `crag.js`, `crag/*` | The outdoor world: rock face per route, holds/chalk/hangers, both environments, cameras (`vista`, `flyover`). |
+| `rope.js` | `RopeClimber` (gear on the body, rope fall, hang, lowering, `clipPose`), `createRope`, `createBelayer`. The game always uses a `RopeClimber` (gear hidden on the board). |
+| `hub.js`, `hub.css`, `i18n-outdoor.js` | Hub dock (BOARD \| CRAG), topo, rack, result card, the route HUD (rail, CLIP, LOWER, BRUSH). DOM only. |
+| `audio-outdoor.js`, `audio/*` | Buffer-based music engine for the crags and the hub, ambience, rope foley. Optional at build time. |
+| `outdoor.js` | **Integration**: `installOutdoor(host)` owns the save, the hub, the lazy crag/rope/belayer and the director (clip choreography, whip, anchor, lowering, cameras, HUD). |
 
 ### Conventions
 - Climber and holds live in **board-local coordinates** (child of the `wall` group): x right, y up the

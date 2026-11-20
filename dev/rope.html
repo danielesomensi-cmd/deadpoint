@@ -8,9 +8,10 @@
      tilted wall with a generated route. Everything is also on window.__ROPE (see dev/rope.js).
      ?angle=<deg>  ?route=<id>  ?stance=<index or 0..1>  ?clipped=<n bolts, default: all below her>
      ?gear=<shoes>,<rope>,<draws>,<extra>   (gear=0: the gym outfit)   ?slack=<m>
-     ?state=climb|clip|fall|hang|lower|cheer  ?p=<clip phase 0..1>  ?hung=1 (draw already on the bolt)
-     ?h=<m above the last draw>  ?t=<s to run after the state is set>  ?len=<m of rope when hanging>
-     ?cam=game|side|close|gear|belayer|wide  ?span=<m framed>  ?lock=1 (no free running)  ?hud=0 -->
+     ?state=climb|clip|fall|hang|lower|cheer  ?p=<clip phase 0..1>  ?run (play the clip)  ?hung=1 (draw already on the bolt)
+     ?clipping (fall with the rope in her hand)  ?t=<s to run after the state is set>  ?len=<m of rope when hanging>
+     ?top=1 (hang from the anchor)  ?cam=game|side|close|gear|back|front|belayer|wide  ?span=<m framed>  ?yaw= ?dist= ?dy=
+     ?lock=1 (no free running: drive it with __ROPE.set / __ROPE.run)  ?hud=0 -->
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }

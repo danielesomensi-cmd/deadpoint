@@ -4,7 +4,8 @@ import { Session, TUNE, HOLD_TYPES, GRADES, gradeLabel, gradeParams, makeBoard, 
 import { Sound } from './audio.js';
 import { createWorld, ROLE_HEX } from './world.js';
 import { boardVenue } from './venue.js';
-import { Climber } from './climber.js';
+import { RopeClimber } from './rope.js';
+import { installOutdoor } from './outdoor.js';
 import { t, holdName, problemName, fmtLocale } from './i18n.js';
 
 const V3 = THREE.Vector3;
@@ -63,7 +64,8 @@ export function startGame() {
   let V = BOARD;
   const gripPos = (id, out) => V.gripPos(id, out);
   const footPos = (f, out) => V.footPos(f, out);
-  const climber = new Climber(V.wall, { kickTop: V.origin, matTop: V.dims.floor });
+  const climber = new RopeClimber(V.wall, { kickTop: V.origin, matTop: V.dims.floor }); // gear hidden on the board
+  let OD = null; // Open Air (src/outdoor.js): the save, the hub, the crag and its director; installed below
 
   // ===================== State =====================
   let angleFrom = 30, angleTo = 30, tiltT0 = 0, tiltDur = 0;
@@ -73,6 +75,7 @@ export function startGame() {
   let simT = 0, lastFrame = performance.now();
   let introEnd = Infinity;
   let startG = store.get('startG', 0);
+  let lastLatency; // tap latency of the last session: the board's calibration carries over to the rock
   let shakeAmp = 0, fovPunch = 0;
   let W = 1, H = 1;
   let feetOff = false, feetBackAt = 0, topT0 = 0, fallEndAt = Infinity;
@@ -316,6 +319,7 @@ export function startGame() {
 
   function startSession(g, daily = false) {
     setVenue(BOARD); // pyramid sessions and the daily problem are board problems
+    if (OD) OD.leaveHub();
     sfx.init();
     sfx.setLevel(1);
     clearTimers(); fade = null;
@@ -323,12 +327,46 @@ export function startGame() {
       const d = today();
       session = new Session({ board: BOARD_HOLDS, daily: { seed: dailySeed(d), key: dailyKey(d) } });
     } else {
-      session = new Session({ board: BOARD_HOLDS, startGrade: g });
+      session = new Session({ board: BOARD_HOLDS, startGrade: g, latency: lastLatency });
       startG = g; store.set('startG', g);
     }
+    enterClimbUi();
+    beginProblem(true);
+  }
+  function enterClimbUi() {
     $('title').hidden = true; $('over').hidden = true;
     $('hud').hidden = false; $('hint').hidden = false; $('controls').hidden = false;
     try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {}); } catch (e) { /* not available */ }
+  }
+  // A visit to a route (src/outdoor.js built the venue, the rack's mods and the RouteSession)
+  function beginRoute(v, s) {
+    if (setVenue(v) === v) climber.frame(v.angle); // already there (go again): the route may have another angle
+    sfx.init();
+    sfx.setLevel(1);
+    clearTimers(); fade = null; paused = false;
+    session = s;
+    lastLatency = s.latency;
+    enterClimbUi();
+    beginProblem(true);
+  }
+  // One board problem that came from the rock (a crux replica): three tries, then the result
+  function beginProject(problem) {
+    setVenue(BOARD);
+    if (OD) OD.leaveHub();
+    sfx.init();
+    sfx.setLevel(1);
+    clearTimers(); fade = null;
+    session = new Session({ board: BOARD_HOLDS, startGrade: problem.grade });
+    session.problem = problem; session.replica = problem.replica;
+    session.finishAttempt = function () {
+      const a = this.attempt;
+      this.score += a.score;
+      if (a.result === 'top') { this.combo = a.combo; this.log.push({ g: this.g, attempts: this.attemptNo, name: problem.name }); this.over = true; return 'over'; }
+      this.combo = 0; this.attemptNo++;
+      if (this.attemptNo > TUNE.attempts) { this.over = true; return 'over'; }
+      return 'retry';
+    };
+    enterClimbUi();
     beginProblem(true);
   }
 
@@ -387,6 +425,7 @@ export function startGame() {
     const prevAttempt = attempt;
     const r = session.finishAttempt();
     if (r === 'over') { gameOver(); return; }
+    if (r === 'retry' && session.kind === 'route') { OD.retryToast(prevAttempt, session); updateHud(true); beginAttempt(); return; }
     if (r === 'retry') {
       const why = prevAttempt.fallReason === 'pump' ? t('whyPump') : prevAttempt.fallReason === 'early' ? t('whyEarly') : t('whyLate');
       toast(t('fell'), `${why} · ${t('attemptOf', session.attemptNo, TUNE.attempts)}`, '#ff5a3c', 1.4);
@@ -407,16 +446,18 @@ export function startGame() {
     sfx.setLevel(3);
     sfx.setPump(0);
     sfx.over();
-    const daily = !!session.daily;
-    $('overSegWrap').hidden = daily; $('btnMenu').hidden = !daily;
-    $('btnAgain').textContent = daily ? t('dailyAgain') : t('btnAgain');
+    lastLatency = session.latency;
+    if (OD) OD.boardOver(session); // fitness, warm-up, beta pips of a replica
+    const daily = !!session.daily, replica = !!session.replica;
+    $('overSegWrap').hidden = daily || replica; $('btnMenu').hidden = false;
+    $('btnAgain').textContent = daily ? t('dailyAgain') : replica ? t('rsGoAgain') : t('btnAgain');
     if (daily) { dailyOver(); $('over').hidden = false; updateRecordLine(); return; }
     const best = session.bestG;
     const prevBest = store.get('bestScore', 0), prevG = store.get('bestG', -1);
-    const newRecord = session.score > prevBest;
+    const newRecord = !replica && session.score > prevBest; // one problem is not a session: no score record
     if (newRecord) store.set('bestScore', session.score);
     if (best > prevG) store.set('bestG', best);
-    $('overEyebrow').textContent = session.completed ? t('boardCleared') : t('sessionOver');
+    $('overEyebrow').textContent = replica ? session.problem.name : session.completed ? t('boardCleared') : t('sessionOver');
     $('overGrade').textContent = best >= 0 ? GRADES[best].f : '—';
     $('overSub').textContent = best >= 0
       ? t('topGrade', GRADES[best].f, gradeParams(best).angle) + (newRecord ? t('newRecord') : '')
@@ -424,7 +465,7 @@ export function startGame() {
     $('overSends').innerHTML = session.log.map((l) => `<span class="${l.attempts === 1 ? 'fl' : ''}" title="${l.attempts === 1 ? 'Flash' : t('attemptsN', l.attempts)}">${GRADES[l.g].f}<small>${l.attempts === 1 ? 'flash' : t('attemptShort', l.attempts)}</small></span>`).join('');
     $('overScore').textContent = fmt(session.score);
     $('overFlash').textContent = String(session.log.filter((l) => l.attempts === 1).length);
-    $('overBest').textContent = fmt(Math.max(prevBest, session.score));
+    $('overBest').textContent = fmt(replica ? prevBest : Math.max(prevBest, session.score));
     setSeg('overSeg', startG);
     $('over').hidden = false;
     updateRecordLine();
@@ -470,14 +511,32 @@ export function startGame() {
     $('dailyLine').innerHTML = line;
   }
 
+  // Out of a session, back to the hub: the tab it came from (a route goes back to the crag)
   function goTitle() {
+    if (OD) OD.showHub(session && session.kind === 'route' ? 'crag' : 'board');
+    else showBoardTitle();
+  }
+  function leaveSession() {
     paused = false; $('pause').hidden = true; tipEl.hidden = true; clearBubbles();
     mode = 'title';
-    clearTimers(); fade = null;
+    clearTimers(); fade = null; toastEl.hidden = true;
     sfx.stopRest(); sfx.setPump(0); sfx.setLevel(0);
     $('hud').hidden = true; $('hint').hidden = true; $('controls').hidden = true; $('over').hidden = true; hideCard();
+  }
+  // the BOARD tab of the hub: the title screen over the gym, with the demo climber
+  function showBoardTitle() {
+    leaveSession();
+    setVenue(BOARD);
     $('title').hidden = false;
     showDemo();
+    updateRecordLine();
+  }
+  // any other venue behind the hub (the crag's vista): no title, no climber
+  function enterVenue(v) {
+    leaveSession();
+    $('title').hidden = true;
+    setVenue(v);
+    attempt = null; climber.hide();
   }
   function showDemo() {
     // the demo is a board problem: any other venue has an empty title (its director frames a vista)
@@ -1201,6 +1260,7 @@ export function startGame() {
   // ===================== Cards & toasts =====================
   const cardEl = $('card'), toastEl = $('toast');
   function showCard(pr) {
+    if (session.kind === 'route') { cardEl.innerHTML = OD.cardHtml(session); cardEl.hidden = false; hud.name.style.visibility = 'hidden'; return; }
     const num = session.log.length + 1;
     const head = session.daily ? t('cardDaily', session.daily.key, session.attemptNo, TUNE.attempts) : t('cardHead', num, session.attemptNo, TUNE.attempts);
     cardEl.innerHTML = `<div class="card-in"><div class="n">${head}</div>`
@@ -1279,7 +1339,10 @@ export function startGame() {
     });
   }
   $('btnStart').addEventListener('click', () => { sfx.init(); sfx.ui(); startSession(startG); });
-  $('btnAgain').addEventListener('click', () => { sfx.init(); sfx.ui(); startSession(startG, !!(session && session.daily)); });
+  $('btnAgain').addEventListener('click', () => {
+    sfx.init(); sfx.ui();
+    if (session && session.replica) beginProject(session.problem); else startSession(startG, !!(session && session.daily));
+  });
   $('btnDaily').addEventListener('click', () => { sfx.init(); sfx.ui(); startSession(startG, true); });
   $('btnMenu').addEventListener('click', () => { sfx.ui(); goTitle(); });
   $('btnPause').addEventListener('click', (e) => { e.stopPropagation(); togglePause(true); });
@@ -1447,8 +1510,18 @@ export function startGame() {
       start: (g) => startSession(g || 0), startDaily: () => startSession(0, true), skip: () => finishIntro(), sfx, Sound, climber, world,
       TUNE, HOLD_TYPES,
       get venue() { return V; }, setVenue, fx: dfx,
+      get OD() { return OD; }, startRoute: (id, lo) => OD.startRoute(id, lo), goHub: (tab) => OD.showHub(tab),
     };
   }
+
+  // Open Air: the hub (BOARD | CRAG) goes up over the title screen
+  try {
+    OD = installOutdoor({
+      world, sfx, climber, BOARD_HOLDS, root: $('hubRoot'), fx: dfx,
+      tier: () => TIERS[tierIdx], today, bestG: () => store.get('bestG', -1), latency: () => lastLatency,
+      enterVenue, beginRoute, beginProject, showBoardTitle,
+    });
+  } catch (e) { console.error('[deadpoint] Open Air failed to start, the board still works:', e); OD = null; }
 
   V.setAngle(30);
   showDemo();

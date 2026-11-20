@@ -454,6 +454,77 @@ try {
       report.visual = 'ok';
     }
   }
+  if (RUN === 'outdoor') {
+    // Wave-2 gate (TECH §5): hub -> CRAG -> topo -> rack -> the route with a bot (every clip, one
+    // forced rope fall held and resumed, the anchor), the result card, the save, and back to the board.
+    const ok = (name, cond, info = '') => { if (!cond) errors.push(`outdoor, ${name} ${info}`); };
+    const ROUTE = process.env.ROUTE || 'prima-luce';
+    await ev('__bot.stop()');
+    ok('hub is up on BOARD', await ev('__DP.OD && __DP.OD.hub.visible && __DP.OD.hub.tab === "board" && !document.getElementById("title").hidden'));
+    await page.click('.hub-tab--crag');
+    await wait('__DP.venue.id === "crag"', { timeout: 30000 });
+    ok('CRAG tab: topo over the vista', await ev('__DP.OD.hub.screen === "crag" && __DP.mode === "title" && document.getElementById("title").hidden && __DP.climber.mode === "hidden"'));
+    await frames(5);
+    await page.click(`[data-act="route"][data-id="${ROUTE}"]`);
+    ok('rack opens', await ev('__DP.OD.hub.screen === "rack"'));
+    await page.click('.hub-rack [data-act="climb"]');
+    await wait('__DP.mode === "intro"', { timeout: 30000 });
+    ok('a route session on the crag', await ev(`__DP.session.kind === "route" && __DP.session.route.id === "${ROUTE}" && __DP.venue.id === "crag" && !__DP.OD.hub.visible`));
+    report.card = await ev('document.getElementById("card").innerText.replace(/\\s+/g, " ")');
+    await ev('__bot.fire()');
+    await wait('__DP.mode === "climb" && !__DP.busy', { timeout: 30000 });
+    ok('geared up', await ev('__DP.climber.mode === "climb" && __DP.climber.root.parent === __DP.venue.wall'));
+    await ev(`(() => {
+      const B = window.__rb = { pend: null, fell: false, seen: {}, maxClips: 0 };
+      const main = document.getElementById('btnMain'), clip = document.querySelector('.rhud-clip');
+      const fire = (el) => el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true }));
+      (function step() {
+        requestAnimationFrame(step);
+        const D = __DP, A = D.attempt; if (!A || !A.clipped || D.paused) return;
+        B.seen[A.state + '/' + D.climber.mode] = 1;
+        B.maxClips = Math.max(B.maxClips, A.clipped.filter(Boolean).length);
+        if (D.mode !== 'climb' || D.busy) return;
+        if (B.pend) { if (D.simT >= B.pend.at - 1 / 120) { fire(B.pend.el); B.pend = null; } return; }
+        if (A.done) return;
+        const lat = D.session.latency;
+        if (A.state === 'hung') { B.pend = { at: A.rope.t0 + A.rope.T + 0.5, el: main }; return; }
+        if (A.state === 'clip') { if (!A.clip.auto) B.pend = { at: A.clip.dp + lat, el: main }; return; }
+        if (A.state === 'flight') {
+          if (A.flight.mv.auto) return;
+          const miss = !B.fell && A.lastClip >= 1;   // once, above the second bolt: the rope holds it
+          if (miss) B.fell = true;
+          B.pend = { at: A.flight.dp + lat + (miss ? 0.6 : 0), el: main }; return;
+        }
+        if (A.state === 'feet') { B.pend = { at: A.feet.dp + lat, el: main }; return; }
+        if (A.state === 'match') { B.pend = { at: A.match.dp + lat, el: main }; return; }
+        if (A.cruising) return;
+        if (A.state === 'ready' || A.state === 'hang' || A.state === 'rest') B.pend = { at: D.simT + 0.3, el: A.clippable() ? clip : main };
+      })();
+    })()`);
+    await wait('__DP.OD.hub.screen === "result"', { timeout: 420000 });
+    const R = await ev(`(() => { const D = __DP, r = D.session.result, rec = D.OD.save.routes["${ROUTE}"]; return { result: r, rec, seen: Object.keys(__rb.seen), maxClips: __rb.maxClips, bolts: D.session.route.bolts.length, mode: D.mode, climber: D.climber.mode, stamp: (document.querySelector('.hub-bigstamp') || {}).innerText || '', news: document.querySelectorAll('.hub-news li').length }; })()`);
+    report.outdoor = { style: R.result.style, goes: R.result.goes, falls: R.result.falls, clips: R.maxClips + '/' + R.bolts, score: R.result.score, stamp: R.stamp.trim(), news: R.news, rec: R.rec };
+    ok('the rope held a fall', R.result.falls >= 1 && R.seen.includes('hung/hang'), JSON.stringify(R.seen));
+    ok('she got back on and clipped every bolt', R.maxClips === R.bolts, `${R.maxClips}/${R.bolts}`);
+    ok('topped', R.result.topped === true && R.result.style !== 'none', R.result.style);
+    ok('save updated', !!R.rec && R.rec.tops >= 1 && R.rec.goes === R.result.goes, JSON.stringify(R.rec));
+    ok('result card', R.mode === 'over' && R.climber === 'hidden' && R.stamp.length > 0 && R.news > 0);
+    ok('save survives a reload', await ev(`(() => { try { return JSON.parse(localStorage.getItem('deadpoint:save')).routes["${ROUTE}"].tops >= 1; } catch (e) { return false; } })()`));
+    await page.click('.hub-result [data-act="topo"]');
+    ok('back on the topo', await ev('__DP.OD.hub.screen === "crag" && __DP.venue.id === "crag"'));
+    await page.click('.hub-tab--board');
+    await wait('__DP.venue.id === "board"', { timeout: 30000 });
+    ok('BOARD tab: the title and the demo climber', await ev('__DP.mode === "title" && !document.getElementById("title").hidden && __DP.climber.mode === "climb" && !!__DP.attempt'));
+    // a board session still starts and plays after a visit to the rock
+    await page.click('#btnStart');
+    await wait('__DP.mode === "intro"', { timeout: 20000 });
+    ok('board session after the crag', await ev('__DP.venue.id === "board" && !__DP.session.kind && !__DP.OD.hub.visible'));
+    await ev('__bot.fire()');
+    await wait('__DP.mode === "climb" && !__DP.busy', { timeout: 20000 });
+    await ev('__bot.on = true; __bot.sigma = 0.01');
+    await wait('__DP.session.log.length >= 1 || __DP.mode === "over"', { timeout: 120000 });
+    ok('a board problem topped after the crag', await ev('__DP.session.log.length >= 1'));
+  }
 } catch (e) {
   if (String(e && e.message).startsWith('SHOTS_DONE')) report.visual = 'partial-ok';
   else report.exception = String(e && e.message || e).split('\n')[0];
