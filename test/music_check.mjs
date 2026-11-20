@@ -24,7 +24,10 @@ const head = (s) => console.log('\n== ' + s);
 
 // golden checksums: all the notes of an instrument hashed together, at its own rate (or the context's)
 const GOLD = {
-  /*GOLD*/
+  'gtr@24000': '123d2a0c', 'bass@24000': '0104ec3f', 'harm@24000': 'dbb14e8c', 'kal@24000': 'e13ae369', 'mar@24000': '65b0bb29',
+  'birdsL@24000': '6a55aad2', 'birdsS@24000': '0d835a80', 'cicada@24000': 'b3d70ceb',
+  'cajon@44100': 'a70daa7a', 'frame@44100': '03f6492f', 'shaker@44100': '55980620', 'metal@44100': '40796dd6',
+  'cajon@48000': 'c394738b', 'frame@48000': '56bdc4f5', 'shaker@48000': '80af499b', 'metal@48000': '518ee368',
 };
 
 // ------------------------------------------------------------------------------------------ bank

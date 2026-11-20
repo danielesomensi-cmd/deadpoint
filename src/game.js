@@ -320,6 +320,7 @@ export function startGame() {
   function startSession(g, daily = false) {
     setVenue(BOARD); // pyramid sessions and the daily problem are board problems
     if (OD) OD.leaveHub();
+    if (sfx.setVenue) sfx.setVenue('gym'); // the gym keeps its own score
     sfx.init();
     sfx.setLevel(1);
     clearTimers(); fade = null;
@@ -1431,6 +1432,7 @@ export function startGame() {
         tierIdx++;
         world.setQuality(TIERS[tierIdx]); // renderer, composer, the gym; tags the scene on screen
         V.setQuality(TIERS[tierIdx]);     // the active venue's own scene (other venues: on setVenue)
+        if (sfx.setTier) sfx.setTier(TIERS[tierIdx]);
         resize();
       }
     }

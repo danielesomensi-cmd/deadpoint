@@ -208,9 +208,9 @@ export const VENUES = {
     sparkle: [86, 90, 93, 95],                                                    // onsight: harmonics up the D major chord
     drumLo: 'cajon/cajonBass', drumHi: 'cajon/cajonSlap',
     // [gain, pan] per bus; music = the whole score's level into the shared pump low-pass
-    mix: { music: 0.5, lead: [0.9, -0.18], second: [0.4, 0.3], bass: [0.75, 0], drum: [0.5, 0.1], shaker: [0.22, 0.35], cue: 1, pad: 0.1, wet: 0.2 },
+    mix: { music: 0.5, lead: [0.9, -0.18], second: [0.4, 0.3], bass: [0.75, 0], drum: [0.5, 0.1], shaker: [0.22, 0.35], cue: 0.72, pad: 0.1, wet: 0.2 },
     verb: { secs: 1.4, pre: 0.012, hi: 9000, lo: 2200, decay: 2.4, echoes: [[0.19, 0.5], [0.41, 0.25]], ret: 0.42 },   // two slaps off the far wall
-    amb: { wind: 0.05, birds: 'birdsL', birdEvery: 5, cicada: 0.03, sea: 0 },
+    amb: { wind: 0.05, birds: 'birdsL', birdEvery: 5, cicada: 0.025, sea: 0 },
   },
 
   // ---- Punta Sirena: "Risacca" ------------------------------------------------------------
@@ -259,9 +259,9 @@ export const VENUES = {
     ],
     sparkle: [74, 79, 83],
     drumLo: 'frame/frameLo', drumHi: 'frame/frameHi',
-    mix: { music: 0.5, lead: [0.8, -0.2], second: [0.55, 0.25], bass: [0.75, 0], drum: [0.5, 0.08], shaker: [0.22, 0.3], cue: 1, pad: 0.1, wet: 0.16 },
+    mix: { music: 0.5, lead: [0.9, -0.2], second: [0.5, 0.25], bass: [0.6, 0], drum: [0.42, 0.08], shaker: [0.22, 0.3], cue: 0.72, pad: 0.1, wet: 0.16 },
     verb: { secs: 0.8, pre: 0.008, hi: 10000, lo: 3000, decay: 2.8, echoes: [[0.12, 0.3]], ret: 0.36 },
-    amb: { wind: 0.04, birds: 'birdsS', birdEvery: 6, cicada: 0.014, sea: 0.11 },
+    amb: { wind: 0.04, birds: 'birdsS', birdEvery: 6, cicada: 0.014, sea: 0.05 },
   },
 
   // ---- Hub: "Trailhead" -------------------------------------------------------------------
@@ -303,9 +303,9 @@ export const VENUES = {
     ],
     themeLayer: { sirena: 'kal' },                                               // with Punta Sirena topped the kalimba takes the tune
     cadence: null, sparkle: null, drumLo: null, drumHi: null,
-    mix: { music: 0.5, lead: [0.9, -0.12], second: [0.4, 0.3], bass: [0.6, 0], drum: [0.5, 0.1], shaker: [0.16, 0.35], cue: 1, pad: 0.1, wet: 0.2 },
+    mix: { music: 0.5, lead: [0.9, -0.12], second: [0.4, 0.3], bass: [0.6, 0], drum: [0.5, 0.1], shaker: [0.16, 0.35], cue: 0.72, pad: 0.1, wet: 0.2 },
     verb: { secs: 1.1, pre: 0.012, hi: 8000, lo: 2400, decay: 2.6, echoes: [], ret: 0.4 },
-    amb: { wind: 0.03, birds: null, birdEvery: 0, cicada: 0, sea: 0 },
+    amb: { wind: 0.05, birds: null, birdEvery: 0, cicada: 0, sea: 0 },
   },
 };
 

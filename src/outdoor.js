@@ -64,6 +64,8 @@ export function installOutdoor(host) {
     } catch (e) { console.warn('[outdoor] rope not available: ' + e.message); rope = null; belayer = null; }
     return crag;
   }
+  const toppedAt = (id) => CRAGS.find((c) => c.id === id).routes.some((r) => save.routes[r] && save.routes[r].tops > 0);
+  const hubMusic = () => { snd('setVenue', 'hub'); snd('setLayers', { lumera: toppedAt('lumera'), sirena: toppedAt('sirena') }); };
   const cragOfSave = () => { const d = D(); return d.crags.has(save.lastCrag) ? save.lastCrag : CRAGS[0].id; };
   const hasRope = () => !!rope && typeof climber.hangOn === 'function';
   function gearOff() {
@@ -84,7 +86,7 @@ export function installOutdoor(host) {
       // the crag is built on the first visit: if this device cannot, the board must stay playable
       try { showHub(tab, true); } catch (e) { console.error('[outdoor] ' + tab + ' tab failed:', e); if (tab !== 'board') { hub.setTab('board'); showHub('board', true); } }
     },
-    onCrag: (id) => { ensureCrag().setCrag(id); save = setLast(save, 'crag', id); store(); snd('setVenue', D().crags.has(id) ? id : 'hub'); },
+    onCrag: (id) => { ensureCrag().setCrag(id); save = setLast(save, 'crag', id); store(); },
     onScreen: (screen, data) => {
       if (!crag) return;
       // the rack looks at the route it is for; the topo at the bare prow of the crag
@@ -115,7 +117,7 @@ export function installOutdoor(host) {
       host.enterVenue(c);
       save = setLast(save, 'crag'); store();
       if (!told) hub.show('crag', { crag: cragOfSave() });
-      snd('setVenue', 'hub');
+      hubMusic();
     } else {
       host.showBoardTitle();
       save = setLast(save, 'board'); store();
@@ -184,7 +186,7 @@ export function installOutdoor(host) {
   const tsrc = { kind: 'clip', key: -1, t0: 0, dp: 0, w: null, hand: 'R', pos: new V3(), label: '', sub: '' };
   const hudState = { height: 0, clipped: null, skipped: null, hung: null, fall: null, clippable: null, state: 'ready', goes: 3, go: 1, drawsLeft: 0, brush: false };
   const hudOut = { hint: null, next: null };
-  const expo = { height01: 0, runout: 0, crux: false, sec: 0, cruising: false };
+  const expo = { height01: 0, runout: 0, crux: false, sec: 0, cruising: false, move: 0, draws: 0 };
 
   function resetGo() {
     st.lowering = false; st.lowerLeft = 0; st.topT = -1; st.hungAt = -1; st.cruise = false; st.hName = -1;
@@ -317,7 +319,7 @@ export function installOutdoor(host) {
           return true;
         }
         case 'backOn':
-          snd('hang', false); snd('backOn');
+          snd('backOn', A.moveIdx);
           st.hungAt = -1;
           f.fadeCut(() => { f.place(); if (rope) rope.reset(); syncRope(f.attempt); });
           return true;
@@ -480,7 +482,7 @@ export function installOutdoor(host) {
       rhud.show(false);
       climber.hide(); gearOff();
       cur = null; st.lastMode = '';
-      snd('setVenue', 'hub');
+      hubMusic();
       hub.show('result', { result, news, route: row, canTrain });
       return true;
     },
@@ -489,7 +491,7 @@ export function installOutdoor(host) {
   function exposure(A) {
     const R = cur.route, sec = A.secIdx;
     expo.height01 = clamp(A.height / R.length, 0, 1); expo.runout = A.runout; expo.sec = sec;
-    expo.crux = !!R.secs[sec].crux; expo.cruising = !!A.cruising;
+    expo.crux = !!R.secs[sec].crux; expo.cruising = !!A.cruising; expo.move = A.moveIdx; expo.draws = A.drawsLeft;
     return expo;
   }
   let expoAt = 0;

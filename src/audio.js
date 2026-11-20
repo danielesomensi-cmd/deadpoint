@@ -108,6 +108,7 @@ export class Sound {
     comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 3.2;
     comp.attack.value = 0.003; comp.release.value = 0.22;
     this.out.connect(clip); clip.connect(comp); comp.connect(c.destination);
+    this.comp = comp;      // the last node before the destination (meters tap it; nothing else reads it)
     this.master = c.createGain(); this.master.gain.value = 0.85; this.master.connect(this.out);
 
     this.white = this.noiseBuf('white', 2.5);
