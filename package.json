@@ -15,6 +15,7 @@
     "test:outdoor": "node test/e2e.mjs outdoor",
     "test:shots": "node test/e2e.mjs visual",
     "test:audio": "node test/audio_check.mjs",
+    "check:tricks": "node test/tricks_check.mjs",
     "check:route": "node test/route_check.mjs",
     "sim:route": "node test/sim_route.mjs",
     "check:meta": "node test/meta_check.mjs",

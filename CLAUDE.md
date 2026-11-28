@@ -64,6 +64,22 @@ board mode is untouched: `logic.js` is not edited, outdoor rules extend it by su
 - Visual change → take screenshots (`test:shots`) and look at them before committing.
 - Test hooks exist only when the page is loaded with `window.__DP_TEST = true` (see `test/e2e.mjs`).
 
+### Taps besides the main button (board only; `RouteAttempt` overrides them on rock)
+- **SHAKE** is capped: a jug gives `TUNE.shakeMax` (4) shakes worth `TUNE.jugShake` each, refilled by
+  the next catch; the button shows `SHAKE ×n` and goes dark at 0. (Playtest: unlimited mashing turned
+  every jug into a tapping break. `shakeTap`/`shakeGap` now belong to the outdoor rests only.)
+- **Bubbles**: chalk, allez, **jump** (from the first grade, up to `jumpMax` per problem) and **trick**
+  (`TRICKS`: heel hook, toe hook, knee bar, drop knee; every `trickEvery` hand moves while hanging).
+  A tapped trick locks a foot until the next catch: hang drain x `trickDrain`, next move x `trickCost`,
+  a few points; `driveClimber` moves that foot and shifts the hips. Jump and trick bubbles live long
+  and drift slowly on the first grades and shrink / speed up to 8a (`Attempt.bubbleK`). Launching
+  removes both, so they must be tapped before moving.
+- **Feet cut**: the big button carries a verb (`GO` / `CATCH` / `FEET!` / `MATCH`), the prompt above the
+  head says `FEET OUT!` then `TAP!` on every feet cut, and the first three ever play in slow motion
+  (`feetTut` in localStorage, off in tests unless `__DP_FEETTUT`).
+- `GPU=1 node test/tricks_check.mjs` (build first) asserts all of this in the browser and writes
+  `test/shots/tricks-*.png`.
+
 ### Timing UI (learned from playtests: the cue is the climber's body, no bar)
 - The first playtest's bottom meter pulled the eye off the climber, so it is gone (no meter, no
   shrinking ring). `driveClimber` in `game.js` plays every timed move with one grammar on the

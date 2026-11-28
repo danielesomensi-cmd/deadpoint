@@ -107,6 +107,13 @@ button:focus-visible { outline: 2px solid var(--led-hand); outline-offset: 2px; 
 #btnMain svg { width: 46%; height: 46%; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
   filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
 #btnMain.hit { animation: btnHit .16s ease-out; }
+/* the big button says what a tap does right now (GO / CATCH / FEET! / MATCH) */
+#btnMain { align-content: center; gap: 0; }
+#btnMain svg { width: 36%; height: 36%; }
+#btnMain span { font-size: 15px; font-weight: 800; letter-spacing: .12em; color: #fff; line-height: 1; margin-top: -2px;
+  text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+#btnMain.feet { border-color: #fff; box-shadow: 0 0 0 4px rgba(11,13,18,.5), 0 0 0 9px rgba(255,255,255,.28), 0 6px 18px rgba(0,0,0,.45); }
+#btnMain.feet span { font-size: 18px; }
 /* rest button: bottom right, dark until a hand is on a jug */
 #btnRest { right: var(--gut); bottom: calc(var(--ctl-bottom) + 6px); width: 72px; height: 72px; gap: 0; align-content: center;
   border: 2px solid rgba(239,233,220,.22); background: rgba(13,16,23,.7); color: rgba(239,233,220,.3);
@@ -133,6 +140,14 @@ button:focus-visible { outline: 2px solid var(--led-hand); outline-offset: 2px; 
 .bubble.jump .trk { stroke: rgba(255,255,255,.25); }
 .bubble.jump .arc { stroke: #fff; stroke-dasharray: 100; stroke-linecap: round; }
 .bubble.jump b { font-family: var(--font-display); font-weight: 900; font-size: 30px; line-height: .9; }
+/* trick (heel hook, toe hook…): a dark pill with the move's name and a countdown arc, like the jump */
+.bubble.trick { width: 92px; height: 92px; border: 0; color: #fff; background: radial-gradient(circle, rgba(18,22,31,.9) 60%, rgba(18,22,31,.55));
+  display: grid; place-items: center; align-content: center; }
+.bubble.trick .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 6; }
+.bubble.trick .trk { stroke: rgba(255,255,255,.25); }
+.bubble.trick .arc { stroke: #fff; stroke-dasharray: 100; stroke-linecap: round; }
+.bubble.trick svg.ico { width: 30px; height: 30px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bubble.trick span { font-size: 10px; max-width: 78px; text-align: center; white-space: normal; line-height: 1.05; }
 .bubble.allez { border-radius: 18px; padding: 8px 16px 7px; color: #3a2210; background: #fff1dc; border: 2px solid #3a2210;
   box-shadow: 0 5px 16px rgba(0,0,0,.45); animation: allezIn .25s cubic-bezier(.2,.9,.3,1.4), allezShake .5s ease-in-out .25s infinite; }
 .bubble.allez::after { content: ""; position: absolute; left: 10px; bottom: -11px; border: 6px solid transparent;

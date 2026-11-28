@@ -85,6 +85,8 @@ export function startGame() {
   let tutorialLeft = store.get('tutorial', 3); // good/perfect catches still needed before slow-mo stops
   const TEACH = !TEST || !!window.__DP_TEACH;  // first catch ever: time stops at the apex until the tap
   let teachHold = false;
+  // feet cuts are slowed down until the player has put the feet back a few times (off in tests)
+  let feetTutLeft = TEST && !window.__DP_FEETTUT ? 0 : store.get('feetTut', 3);
   let hitstop = 0, snapUntil = 0;
   let chalkAnim = null; // chalk bubble tapped: { t0, hand, puffed } (a hand goes to the bag)
   const beat = { key: -1, next: 0 };
@@ -192,6 +194,22 @@ export function startGame() {
     CT.driveS.set(0, 0, 0); CT.driveP.set(0, 0, 0); CT.stiff = 1; CT.lookBack = false;
     CT.splayL = CT.splayR = CT.flashL = CT.flashR = CT.flashF = CT.tailFloat = CT.feetSwing = 0;
     CT.gripRate = simT < snapUntil ? 40 : 18; CT.hipDrive = false;
+    // a foot trick is locked in until the next launch: that foot leaves its stance hold
+    const tk = A.trick, hanging = A.state === 'hang' || A.state === 'rest';
+    if (hanging) {
+      // never frozen on the wall: the hips shift their weight slowly from side to side and the
+      // shoulders answer the other way (the springs turn this into a soft, continuous sway)
+      const sw = Math.sin(simT * 1.25);
+      CT.driveP.x += 0.04 * sw; CT.driveP.y += 0.012 * Math.sin(simT * 2.5); CT.driveS.x -= 0.012 * sw;
+    }
+    if (tk && hanging) {
+      // the whole body goes with the foot: hips slide toward the hook and rise (or turn in and sink)
+      const F = tk.side === 'L' ? CT.FL : CT.FR, Hh = tk.side === 'L' ? CT.HL : CT.HR, sg = tk.side === 'L' ? -1 : 1;
+      if (tk.kind === 'heel') { F.set(Hh.x + sg * 0.3, Hh.y - 0.28, 0.07); CT.driveP.x += sg * 0.1; CT.driveP.y += 0.06; }   // heel beside the hand
+      else if (tk.kind === 'toe') { F.x += sg * 0.5; F.y += 0.22; CT.driveP.x += sg * 0.07; CT.driveS.x -= sg * 0.03; }       // toe hooked far out
+      else if (tk.kind === 'knee') { F.x += sg * 0.1; F.y += 0.55; CT.driveP.x += sg * 0.06; CT.driveP.y += 0.09; }           // high foot, knee jammed
+      else { F.x += sg * 0.36; F.y += 0.1; CT.driveP.x -= sg * 0.1; CT.driveP.y -= 0.08; CT.driveS.x += sg * 0.03; }          // drop knee: hip turns in and sinks
+    }
     const nm = A.nextMove();
     CT.look = nm ? gripPos(nm.to, lookV) : null;
     let expr = A.energy < 30 ? 'effort' : A.energy < 55 ? 'focus' : 'calm';
@@ -628,6 +646,7 @@ export function startGame() {
           feetOff = true;
           break;
         case 'feetCatch': {
+          if (feetTutLeft > 0) { feetTutLeft--; store.set('feetTut', feetTutLeft); }
           noteTiming(e.off, e.q);
           sfx.feet(e.q);
           feetOff = false;
@@ -708,6 +727,13 @@ export function startGame() {
             costFloat(TUNE.allezEnergy);
             popup(climber.S.clone().addScaledVector(BUP, 0.3), t('allezUp'), t('allezSub', TUNE.allezEnergy), '#ffe2b8', 1);
             climber.kick(tA.copy(BUP).multiplyScalar(0.25), 0.4); // she pulls in, re-energised
+          }
+          if (e.kind === 'trick') {
+            const side = e.b.side === 'L' ? 'ftL' : 'ftR';
+            popup(climber.S.clone().addScaledVector(BUP, 0.3), t('trick_' + e.b.trick) + '!', t('trickSub', e.pts), '#ffffff', 1.05);
+            if (climber.J[side]) V.puff(climber.J[side].clone(), 5, 0.6);
+            climber.kick(tA.copy(BUP).multiplyScalar(0.18), 0.3); // she pulls in on the hooked foot
+            vibrate(18);
           }
           if (e.kind === 'jump') {
             popup(climber.S.clone().addScaledVector(BUP, 0.3), t('jumpArmed'), t('jumpSub'), '#ffffff', 1.05);
@@ -997,9 +1023,24 @@ export function startGame() {
       ctx.font = `900 ${Math.round(40 * pulse)}px ${FONT_D}`;
       ctx.textBaseline = 'bottom';
       outlined(ctx, t('tapNow'), clamp(hp.x, 110, W - 110), hp.y - 26, '#ffffff', 7);
-    } else if (inWin && src.kind === 'feet') {
-      ctx.font = `900 40px ${FONT_D}`;
-      outlined(ctx, t('tapNow'), hip.x, hip.y + 70, '#ffffff', 7);
+    }
+  }
+  // Feet cut: playtests could not tell what to do, so the prompt is always there (not only while
+  // learning): "FEET OUT!" while the legs swing, then a big "TAP!" in the window, under the hips.
+  function drawFeetPrompt(src) {
+    // above her head: clear of the legs she has to watch and of the hint line at the bottom
+    const ctx = fxc, hd = projectLocal(climber.J.head);
+    const x = clamp(hd.x, 120, W - 120), y = Math.max(150, hd.y - 74);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (Math.abs(simT - src.dp) <= src.w.good) {
+      const pulse = 1 + 0.08 * Math.sin(performance.now() * 0.03);
+      ctx.font = `900 ${Math.round(46 * pulse)}px ${FONT_D}`;
+      outlined(ctx, t('feetTap'), x, y, '#ffffff', 7);
+    } else if (simT < src.dp) {
+      ctx.font = `900 30px ${FONT_D}`;
+      outlined(ctx, t('feetOut'), x, y - 8, '#ffffff', 6);
+      ctx.font = `800 15px ${FONT_U}`;
+      outlined(ctx, t('feetWait'), x, y + 20, '#efe9dc', 5);
     }
   }
   function drawFX() {
@@ -1019,6 +1060,7 @@ export function startGame() {
         footPos(A.P.stances[A.stanceIdx].FL, tmp);
         drawLabel(tmp, t('feet'), '');
         drawGlint(tmp.addScaledVector(BUP, 0.04).addScaledVector(NRM, 0.04), k);
+        drawFeetPrompt(src);
       } else if (src.kind === 'match') {
         gripPos(A.P.moves[A.P.moves.length - 1].to, tmp);
         drawLabel(tmp, t('match'), '');
@@ -1070,7 +1112,7 @@ export function startGame() {
     tries: $('tries').children, hint: $('hintText'), next: $('nextChip'), vignette: $('vignette'),
   };
   const fmt = (n) => Math.round(n).toLocaleString(fmtLocale);
-  let lastHint = null, lastNext = null, lastScore = -1, lastCombo = -1, restLit = null;
+  let lastHint = null, lastNext = null, lastScore = -1, lastCombo = -1, restLit = null, lastMain = null, lastShakes = null;
   let frameDt = 0.016;
   function updateHud(force) {
     if (!session) return;
@@ -1117,6 +1159,13 @@ export function startGame() {
     const canRest = !!(A && mode === 'climb' && A.canRest);
     if (canRest !== restLit) { restLit = canRest; restBtn.classList.toggle('lit', canRest); restBtn.setAttribute('aria-disabled', String(!canRest)); }
     if (canRest && A.energy < A.maxEnergy - 15) tip('rest', restBtn, t('tipRest'));
+    // shakes left on this jug (the board caps them; outdoor rests have their own budget)
+    const shakes = canRest && A.shakesLeft != null && !(V.director && V.director.hud) ? A.shakesLeft : null;
+    if (shakes !== lastShakes) { lastShakes = shakes; restLabelEl.textContent = shakes == null ? t('restLabel') : `${t('restLabel')} ×${shakes}`; }
+    // the big button says what a tap does now
+    const st = A && mode === 'climb' && !(V.director && V.director.hud) ? A.state : null; // board only: a route has its own verbs
+    const mainKey = st === 'flight' ? 'btnCatch' : st === 'feet' ? 'btnFeet' : st === 'match' ? 'btnMatch' : st ? 'btnGo' : '';
+    if (mainKey !== lastMain) { lastMain = mainKey; mainLabelEl.textContent = mainKey ? t(mainKey) : ''; mainBtn.classList.toggle('feet', st === 'feet'); }
     if (A && mode === 'climb' && A.state === 'ready' && !fading()) tip('main', mainBtn, t('tipMain'));
     // director hook, every frame the HUD is live (A may be null): it keeps its own HUD parts current,
     // may rewrite the chips above, and may return { hint, next } to replace the two lines below
@@ -1159,8 +1208,11 @@ export function startGame() {
   // A bubble tap is its own input: it never reaches the main button.
   const bubLayer = $('bubbles');
   const bubEls = new Map(); // bubble object -> element
-  const BUB_R = { chalk: 36, jump: 38 };
-  const BUB_SPEED = { chalk: 22, jump: 170 }; // px/s
+  const BUB_R = { chalk: 36, jump: 38, trick: 46 };
+  // px/s. Jump and trick bubbles drift slowly on the first grades and speed up with the grade
+  // (k: 0 at the first grade, 1 at 8a), so the special moves are easy to hit early on.
+  const BUB_SPEED = { chalk: () => 22, jump: (k) => 60 + 110 * k, trick: (k) => 26 + 70 * k };
+  const bubSpeed = (b) => (BUB_SPEED[b.kind] ? BUB_SPEED[b.kind](clamp(attempt && attempt.bubbleK ? attempt.bubbleK() : 1, 0, 1)) : 0);
   function bubbleArea() {
     let bottom = Math.min(mainBtn.getBoundingClientRect().top, restBtn.getBoundingClientRect().top);
     for (const id of ['hintText', 'nextChip']) {
@@ -1173,13 +1225,15 @@ export function startGame() {
   const bounce = (v, m) => { v = ((v % (2 * m)) + 2 * m) % (2 * m); return v > m ? 2 * m - v : v; };
   function bubbleXY(b, R, A) {
     const w = Math.max(1, A.right - A.left - 2 * R), h = Math.max(1, A.bottom - A.top - 2 * R);
-    const age = Math.max(0, simT - b.t0), sp = BUB_SPEED[b.kind] || 0;
+    const age = Math.max(0, simT - b.t0), sp = bubSpeed(b);
     return { x: A.left + R + bounce(b.u * w + Math.cos(b.a) * sp * age, w), y: A.top + R + bounce(b.v * h + Math.sin(b.a) * sp * age, h) };
   }
   const BUB_HTML = {
     allez: () => `<b>${t('allez')}</b><span>${t('allezTap')}</span>`,
     // jump: a white arc that empties and a fast 3-2-1 inside (white = timing, never an LED colour)
     jump: () => `<svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="36" class="trk"/><circle cx="40" cy="40" r="36" class="arc" pathLength="100"/></svg><b>3</b><span>${t('bubJump')}</span>`,
+    // trick: the same emptying arc, a foot icon and the move's name
+    trick: (b) => `<svg class="ring" viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="36" class="trk"/><circle cx="40" cy="40" r="36" class="arc" pathLength="100"/></svg><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 5v12c0 2-3 4-3 7 0 1 .8 2 2 2h16c3 0 4.500-2.500 3-5-2-3-7-2.500-10-7V5z"/><path d="M8 10h8M13 20l3-2"/></svg><span>${t('trick_' + b.trick)}</span>`,
     chalk: () => `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 12h14l-1.5 13a2 2 0 0 1-2 1.8h-7a2 2 0 0 1-2-1.8z"/><path d="M8 12c0-2 2-3 8-3s8 1 8 3"/><circle cx="12" cy="6" r="1.4"/><circle cx="17" cy="4.5" r="1.1"/><circle cx="21" cy="6.5" r="1.3"/></svg><span>${t('bubChalk')}</span>`,
   };
   function makeBubble(b) {
@@ -1227,7 +1281,10 @@ export function startGame() {
       const R = BUB_R[k] || 36, p = bubbleXY(b, R, area);
       el.style.transform = `translate(${Math.round(p.x - R)}px, ${Math.round(p.y - R)}px)`;
       const left = b.t0 + b.life - simT;
-      if (k === 'jump') {
+      if (k === 'trick') {
+        el.querySelector('.arc').style.strokeDashoffset = String(100 * (1 - clamp(left / b.life, 0, 1)));
+        el.style.opacity = String(clamp(left / 0.12, 0, 1));
+      } else if (k === 'jump') {
         const f = clamp(left / b.life, 0, 1), n = Math.max(1, Math.ceil(f * 3));
         el.querySelector('.arc').style.strokeDashoffset = String(100 * (1 - f));
         if (el.dataset.n !== String(n)) { el.dataset.n = String(n); el.querySelector('b').textContent = String(n); if (!fresh) sfx.countTick(n); }
@@ -1281,7 +1338,7 @@ export function startGame() {
   }
 
   // ===================== Input =====================
-  const mainBtn = $('btnMain');
+  const mainBtn = $('btnMain'), mainLabelEl = $('mainLabel');
   function evTime(e) {
     if (LOCK) return simT;
     const now = performance.now();
@@ -1307,7 +1364,7 @@ export function startGame() {
   }, { passive: false });
   mainBtn.addEventListener('contextmenu', (e) => e.preventDefault());
   // rest button: lit only while hanging with a hand on a jug; mash it to shake out
-  const restBtn = $('btnRest');
+  const restBtn = $('btnRest'), restLabelEl = restBtn.querySelector('span');
   restBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     if (paused || mode !== 'climb' || !attempt || fading() || climber.entering) return;
@@ -1415,6 +1472,11 @@ export function startGame() {
       const p = (simT - src0.t0) / Math.max(0.05, src0.dp - src0.t0);
       if (p > 0.6 && simT < src0.dp + src0.w.ok) tsTarget = 0.4;
       if (TEACH && tutorialLeft >= 3 && src0.kind === 'flight' && mode === 'climb') holdAt = src0.dp + session.latency;
+    }
+    // the first feet cuts play in slow motion from mid-swing, so the tap can be read off the legs
+    if (src0 && src0.kind === 'feet' && feetTutLeft > 0) {
+      const p = (simT - src0.t0) / Math.max(0.05, src0.dp - src0.t0);
+      if (p > 0.45 && simT < src0.dp + src0.w.ok) tsTarget = Math.min(tsTarget, 0.45);
     }
     timeScale += (tsTarget - timeScale) * (1 - Math.exp(-dt * 14));
     if (tsTarget === 1 && timeScale > 0.985) timeScale = 1;

@@ -78,13 +78,15 @@ export function gradeParams(g) {
 }
 
 // ---------- Tuning (balanced with test/sim.mjs) ----------
+export const TRICKS = ['heel', 'toe', 'knee', 'drop'];
 export const TUNE = {
   drainBase: (angle) => 0.5 + 0.05 * angle, // energy/s on a hold with drain 1
   restDrain: 1.25,       // one-hand hang while shaking (the jug hand keeps draining)
-  // rest button: mash it while a hand is on a jug. Each tap shakes out a little energy. Tapping
-  // faster than one per shakeGap s gives no more per second; slower taps give less per tap
-  // (x shakeGap / interval), so the rate falls with the square of the interval.
-  shakeTap: 2.3, shakeGap: 0.16, shakeHold: 0.45, // s without taps before the shake ends
+  // rest button: lit while a hand is on a jug. A jug gives shakeMax shakes, each worth jugShake
+  // energy (playtest: unlimited mashing turned every jug into a long tapping break); the count
+  // refills on the next catch. shakeTap / shakeGap belong to the outdoor rests (route.js), which keep
+  // their own mashing rule and budgets; the board uses jugShake.
+  jugShake: 8, shakeMax: 4, shakeTap: 2.3, shakeGap: 0.16, shakeHold: 0.45, // s without taps before the shake ends
   flightDrain: 0.65,
   feetDrain: 1.8,
   costBase: 2.2,
@@ -106,12 +108,17 @@ export const TUNE = {
   // chalk bubble: every 2-3 hand moves, lives chalkLife s; tapped = the next few catches
   // (gradeParams.chalkCatches) get wider windows and the hang drains less
   chalkLife: 2.0, chalkWin: 1.15, chalkDrain: 0.9,
-  // jump bubble (from 6a+): one per problem when two moves can merge into one dyno; its countdown
-  // runs from jumpLife[0] s at 6a+ down to jumpLife[1] s at 8a. Tapped in time = next launch is a JUMP.
+  // jump bubble (from the first grade): up to jumpMax per problem where two moves can merge into one
+  // dyno; its countdown runs from jumpLife[0] s at grade 4 down to jumpLife[1] s at 8a (generous at
+  // first, then a reflex). Tapped in time = next launch is a JUMP.
+  // trick bubble (heel hook, toe hook, knee bar, drop knee): every trickEvery hand moves while
+  // hanging; life trickLife[0] s at grade 4 down to trickLife[1] s at 8a. Tapped before the next
+  // launch = the foot locks in: the hang drains x trickDrain and the next move costs x trickCost.
   // "Allez!" from a friend: once per attempt when energy drops below allezBelow, lives allezLife s;
   // tapped = +allezEnergy (capped) and allezCatches catches with windows x allezWin
   allezBelow: 25, allezLife: 1.5, allezEnergy: 10, allezCatches: 2, allezWin: 1.10,
-  jumpFrom: 3, jumpLife: [1.2, 0.6], jumpReach: 1.3, jumpSpan: 1.2, jumpPts: 2.5,
+  jumpFrom: 0, jumpMax: 2, jumpLife: [2.6, 0.6], jumpReach: 1.3, jumpSpan: 1.2, jumpPts: 2.5,
+  trickEvery: [2, 3], trickLife: [2.8, 0.8], trickDrain: 0.7, trickCost: 0.8, trickPts: 60,
   attempts: 3,
 };
 
@@ -386,13 +393,18 @@ export class Attempt {
     this.chalkIn = 2 + (this.rng() < 0.5 ? 0 : 1); // hand moves until the next chalk bubble
     this.chalk = 0;         // catches left with the chalk bonus
     this.jump = this.planJump(); // { i, mv }: moves[i] and moves[i+1] can merge into one dyno
+    this.jumpsLeft = TUNE.jumpMax - 1; // more jump bubbles later in the same problem
     this.jumpArmed = false;
+    this.shakesLeft = TUNE.shakeMax;   // shakes left on this stance (refilled by the next catch)
+    this.trickIn = 1 + (this.rng() < 0.5 ? 0 : 1); // hand moves until the next trick bubble
+    this.trick = null;      // { kind, side } while a foot trick is locked in (until the next catch)
     this.allezUsed = false; // the friend shouts at most once per attempt
     this.allez = 0;         // catches left with the allez bonus
   }
   // Pick (with the attempt's rng) a pair of moves that merge into a plausible jump: same hand,
   // not the first move, not into the finish, reach <= jumpReach, span <= jumpSpan, hands not crossed.
-  planJump() {
+  // minI: only pairs starting at moves[minI] or later (the next jump of the same problem).
+  planJump(minI = 0) {
     const P = this.P, ms = P.moves;
     if (this.g < TUNE.jumpFrom) return null;
     const H = (id) => this.S.boardById[id];
@@ -400,7 +412,7 @@ export class Attempt {
     const cands = [];
     for (let i = 0; i < ms.length; i++) {
       const m0 = ms[i], m1 = ms[i + 1];
-      if (i >= 1 && m1 && !m1.finish && i + 1 < ms.length - 1 && m0.hand === m1.hand && !m0.finish) {
+      if (i >= Math.max(1, minI) && m1 && !m1.finish && i + 1 < ms.length - 1 && m0.hand === m1.hand && !m0.finish) {
         const from = H(m0.hand === 'L' ? L : R), other = H(m0.hand === 'L' ? R : L), to = H(m1.to);
         const reach = Math.hypot(to.x - from.x, to.y - from.y), span = Math.hypot(to.x - other.x, to.y - other.y);
         const crossed = m0.hand === 'L' ? to.x > other.x + 0.1 : to.x < other.x - 0.1;
@@ -412,11 +424,13 @@ export class Attempt {
     }
     return cands.length ? cands[Math.floor(this.rng() * cands.length)] : null;
   }
-  jumpLife() {
+  // 0 at grade 4, 1 at 8a, more beyond: bubbles are generous at first and become a reflex
+  bubbleK() {
     const g8a = GRADES.findIndex((G) => G.f === '8a');
-    const k = Math.max(0, (this.g - TUNE.jumpFrom) / Math.max(1, g8a - TUNE.jumpFrom));
-    return Math.max(0.45, lerp(TUNE.jumpLife[0], TUNE.jumpLife[1], k)); // keeps shrinking past 8a
+    return Math.max(0, this.g / Math.max(1, g8a));
   }
+  jumpLife() { return Math.max(0.45, lerp(TUNE.jumpLife[0], TUNE.jumpLife[1], this.bubbleK())); } // keeps shrinking past 8a
+  trickLife() { return Math.max(0.6, lerp(TUNE.trickLife[0], TUNE.trickLife[1], this.bubbleK())); }
   // a bubble at a random spot (u, v in 0..1 of the free screen area) drifting along angle a
   spawnBubble(kind, life, extra = {}) {
     const b = { kind, t0: this.t, life, u: this.rng(), v: this.rng(), a: this.rng() * Math.PI * 2, ...extra };
@@ -429,7 +443,16 @@ export class Attempt {
     this.update(t);
     const b = this.bubbles[kind];
     if (!b || this.done || t > b.t0 + b.life) return false;
+    if (kind === 'trick' && this.state !== 'hang' && this.state !== 'rest') return false;
     delete this.bubbles[kind];
+    if (kind === 'trick') {
+      this.trick = { kind: b.trick, side: b.side };
+      const pts = Math.round(TUNE.trickPts * (1 + 0.15 * this.g));
+      this.score += pts;
+      this.stats.trick = (this.stats.trick || 0) + 1;
+      this.emit('bubbleTap', { kind, b, pts });
+      return true;
+    }
     if (kind === 'chalk') { this.chalk = gradeParams(this.g).chalkCatches; this.stats.chalk = (this.stats.chalk || 0) + 1; }
     if (kind === 'allez') {
       this.energy = Math.min(this.maxEnergy, this.energy + TUNE.allezEnergy);
@@ -470,24 +493,27 @@ export class Attempt {
     const tt = this.type(mv.to);
     let c = (TUNE.costBase + TUNE.costPerM * mv.d) * TUNE.costAngle(this.angle) * tt.cost * TUNE.timingMult[q];
     if (mv.dyno) c *= TUNE.dynoCost;
+    if (this.trick) c *= TUNE.trickCost;
     if (this.combo >= TUNE.flowCombo) c *= TUNE.flowCost;
     return c * (1 + TUNE.gradeCost * this.g) * gradeParams(this.g).cost;
   }
   energyRate() {
     const base = TUNE.drainBase(this.angle) * gradeParams(this.g).drain;
     const dL = this.type(this.L).drain, dR = this.type(this.R).drain;
+    const hook = this.trick ? TUNE.trickDrain : 1;
     switch (this.state) {
-      case 'hang': return -base * (dL + dR) / 2 * (this.chalk > 0 ? TUNE.chalkDrain : 1);
+      case 'hang': return -base * (dL + dR) / 2 * (this.chalk > 0 ? TUNE.chalkDrain : 1) * hook;
       case 'flight': return -base * (this.flight.mv.hand === 'L' ? dR : dL) * TUNE.flightDrain;
       case 'feet': return -base * (dL + dR) / 2 * TUNE.feetDrain;
       case 'match': return -base * (dL + dR) / 2;
-      case 'rest': return -base * this.type(this.restHand === 'L' ? this.L : this.R).drain * TUNE.restDrain;
+      case 'rest': return -base * this.type(this.restHand === 'L' ? this.L : this.R).drain * TUNE.restDrain * hook;
       default: return 0;
     }
   }
-  // the rest button is lit only while hanging with a hand on a jug
+  // the rest button is lit only while hanging with a hand on a jug, and while shakes are left
   restHandFor() {
     if (this.state !== 'hang' && this.state !== 'rest') return null;
+    if (this.shakesLeft <= 0) return null;
     const jl = this.hold(this.L).type === 'jug', jr = this.hold(this.R).type === 'jug';
     return jr && (!jl || this.L === this.R) ? 'R' : jl ? 'L' : null;
   }
@@ -498,12 +524,11 @@ export class Attempt {
     const hand = this.restHandFor();
     if (this.done || !hand) return 0;
     if (this.state !== 'rest') { this.state = 'rest'; this.restHand = hand; this.lastShake = -1; this.emit('restStart', { hand }); }
-    const gap = this.lastShake < 0 ? TUNE.shakeGap : Math.max(t - this.lastShake, 0.01);
-    const k = gap <= TUNE.shakeGap ? gap / TUNE.shakeGap : TUNE.shakeGap / gap;
     this.lastShake = t;
-    const gain = Math.max(0, Math.min(TUNE.shakeTap * k, this.maxEnergy - this.energy));
+    this.shakesLeft--;
+    const gain = Math.max(0, Math.min(TUNE.jugShake, this.maxEnergy - this.energy));
     this.energy += gain;
-    this.emit('shake', { gain });
+    this.emit('shake', { gain, left: this.shakesLeft });
     return gain;
   }
 
@@ -550,7 +575,7 @@ export class Attempt {
     const mv = this.nextMove();
     if (!mv) return;
     if (this.state === 'rest') this.emit('restEnd');
-    if (this.bubbles.jump) { delete this.bubbles.jump; this.emit('bubbleGone', { kind: 'jump' }); }
+    for (const k of ['jump', 'trick']) if (this.bubbles[k]) { delete this.bubbles[k]; this.emit('bubbleGone', { kind: k }); }
     const w = this.windows(this.hold(mv.to).type, mv.dyno ? TUNE.dynoWin : 1);
     const T = this.flightTime(mv);
     this.flight = { mv, t0: t, T, dp: t + T, w };
@@ -589,7 +614,14 @@ export class Attempt {
     if (mv.hand === 'L') this.L = mv.to; else this.R = mv.to;
     this.moveIdx += mv.skip || 1;
     this.stanceIdx = this.moveIdx;
+    this.shakesLeft = TUNE.shakeMax;
+    this.trick = null;
     if (mv.jump) this.stats.jump = (this.stats.jump || 0) + 1;
+    // past the jump spot (taken or not): look for another pair further up
+    if (this.jump && this.moveIdx > this.jump.i && this.jumpsLeft > 0) {
+      const nj = this.planJump(this.moveIdx);
+      if (nj) { this.jump = nj; this.jumpsLeft--; }
+    }
     this.last = { q, off };
     this.flight = null;
     this.useBonus();
@@ -608,6 +640,13 @@ export class Attempt {
       this.emit('feetCut', { T: TUNE.feetT });
     } else {
       this.state = 'hang';
+      if (--this.trickIn <= 0) {
+        const [a, b] = TUNE.trickEvery;
+        this.trickIn = a + Math.floor(this.rng() * (b - a + 1));
+        this.spawnBubble('trick', this.trickLife(), {
+          trick: TRICKS[Math.floor(this.rng() * TRICKS.length)], side: this.rng() < 0.5 ? 'L' : 'R',
+        });
+      }
     }
   }
 
@@ -692,7 +731,7 @@ export class Attempt {
     this.result = 'fall';
     this.fallReason = reason;
     this.combo = 0;
-    this.flight = null; this.feet = null; this.match = null;
+    this.flight = null; this.feet = null; this.match = null; this.trick = null;
     this.emit('fall', { reason });
   }
 }
